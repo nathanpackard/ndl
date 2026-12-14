@@ -309,6 +309,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
                     return (
                       <div className="ai-card" key={j}>
                         <span>{done?.summary ?? p.summary}</span>
+                        {p.preview && <pre className="ai-code">{p.preview}</pre>}
                         {done ? <em>{done.state}</em> : n < fresh.current ? <span className="ai-muted">Suggested earlier</span>
                           : <span className="ai-row"><button className="ai-primary" onClick={() => propose(key, p.summary, () => p.action.run(p.values))}>Apply</button></span>}
                       </div>

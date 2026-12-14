@@ -108,7 +108,7 @@ describe("AssistantPanel", () => {
         turns: [{ time: 1, text: "Shot 2 is dull", cost: 0, events }] }),
     });
     const run = vi.fn();
-    const redraw = { name: "redraw", description: "Draw a shot again.", fields: { shot: "number" }, describe: () => "Redraw shot 2", run };
+    const redraw = { name: "redraw", description: "Draw a shot again.", fields: { shot: "number" }, describe: () => "Redraw shot 2", preview: () => "draw(shot=2)\nsave()", run };
     render(<AssistantPanel contextId="kite" context={() => "The storyboard: a kite."} actions={[redraw]} />);
     const model = await screen.findByLabelText("Model");
     expect((model as HTMLSelectElement).value).toBe("ollama:qwen");
@@ -122,6 +122,7 @@ describe("AssistantPanel", () => {
     expect(sent.context).toContain("The storyboard: a kite.");
     expect(sent.context).toContain("redraw: Draw a shot again.");
     expect(run).not.toHaveBeenCalled();
+    expect(screen.getByText(/draw\(shot=2\)/).textContent).toBe("draw(shot=2)\nsave()"); // all of it, before Apply
     expect(screen.queryByRole("button", { name: "Team" })).toBeNull(); // no helpers: no sign of them
     await userEvent.click(await screen.findByRole("button", { name: "Apply" }));
     expect(run).toHaveBeenCalledWith({ shot: 2 });

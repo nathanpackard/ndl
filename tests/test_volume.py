@@ -1,13 +1,14 @@
 """The volume operations, their limits, and ndl's filters through the Python bindings."""
 import struct
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
 from fastapi.testclient import TestClient
 
 import enginebuild
-from server import engine
+from server import engine, sandbox
 from server.app import make_app
 
 
@@ -37,6 +38,62 @@ class Volume(unittest.TestCase):
         self.assertIn("couldn't be built", reply.json()["detail"])
 
 
+@unittest.skipIf(sandbox.missing(), "this computer can't sandbox code")
+class Code(unittest.TestCase):
+    """Python the person applies: it works on the volume, and can reach nothing else."""
+
+    def setUp(self):
+        self.client = TestClient(make_app(None))
+
+    def run_code(self, code):
+        return self.client.post("/api/volume/step", json={"op": "python", "title": "test", "code": code})
+
+    def test_it_makes_a_4d_volume_the_viewer_can_show(self):
+        reply = self.run_code("result = np.zeros((5, 6, 7, 8), bool)\nresult[2] = True\nprint('made', volume.ndim)")
+        self.assertEqual(reply.status_code, 200, reply.text)
+        info = reply.json()
+        self.assertEqual((info["shape"], info["max"], info["output"].strip()), ([5, 6, 7, 8], 255, "made 3"))
+        data = self.client.get("/api/volume/data").content
+        self.assertEqual((data[6], struct.unpack("<4I", data[7:23])), (4, (8, 7, 6, 5)))
+
+    def test_printing_alone_leaves_the_volume(self):
+        before = self.client.get("/api/volume").json()
+        after = self.run_code("print(volume.shape)").json()
+        self.assertEqual((after["shape"], after["history"]), (before["shape"], before["history"]))
+        self.assertIn("(64, 64, 64)", after["output"])
+
+    def test_mistakes_are_explained(self):
+        for code, say in (("x = 1\nx()", "line 2"), ("result = 'no'", "ValueError"), ("result = np.zeros(3)", "2D, 3D or 4D"),
+                          ("import os\nos._exit(1)", "without an answer")):
+            reply = self.run_code(code)
+            self.assertEqual(reply.status_code, 400, code)
+            self.assertIn(say, reply.json()["detail"])
+
+    def test_it_can_reach_nothing(self):
+        mine = Path(__file__).resolve()
+        reply = self.run_code(f"""
+import os, socket
+print(os.path.exists({str(mine)!r}), os.path.exists({str(Path.home() / ".bashrc")!r}), sorted(os.environ))
+try:
+    socket.create_connection(("1.1.1.1", 80), timeout=2)
+except OSError:
+    print("no network")
+""")
+        printed = reply.json()["output"]
+        self.assertIn("False False", printed)
+        self.assertIn("no network", printed)
+        self.assertNotIn("HOME", printed)
+
+    def test_it_is_stopped(self):
+        with self.assertRaisesRegex(ValueError, "stopped after 2"):
+            sandbox.run("while True: pass", np.zeros((2, 2), np.uint8), seconds=2)
+
+    def test_without_a_sandbox_nothing_runs(self):
+        with mock.patch.object(sandbox, "missing", return_value="no bubblewrap"):
+            reply = self.run_code("print(1)")
+        self.assertEqual(reply.status_code, 503)
+
+
 class Built(unittest.TestCase):
     @unittest.skipIf(enginebuild.missing(), "this computer can't build the bindings")
     def test_what_can_be_built_loads(self):
@@ -64,9 +121,15 @@ class Bindings(unittest.TestCase):
         image = np.array([[1, 100], [101, 200]], np.uint8)
         self.assertEqual(engine.ndl.threshold(image, 100).tolist(), [[0, 0], [255, 255]])
 
-    def test_only_2d_and_3d(self):
+    def test_only_2d_to_4d(self):
         with self.assertRaises(ValueError):
             engine.ndl.threshold(np.zeros(4, np.uint8), 1)
+
+    def test_four_dimensions(self):
+        image = np.zeros((4, 5, 6, 7), np.uint8)
+        image[1, 2, 3, 4] = 200
+        out = engine.ndl.gaussian_blur(image, 0.7)
+        self.assertEqual((out.shape, np.unravel_index(out.argmax(), out.shape)), (image.shape, (1, 2, 3, 4)))
 
     def test_filters_run_from_the_app(self):
         client = TestClient(make_app(None))

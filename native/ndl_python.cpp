@@ -1,7 +1,7 @@
 // Python bindings for a few of ndl's filters (pybind11), over NumPy arrays without copying the input.
 // Built by enginebuild.py. Callers must pass sensible sizes: server/workspace.py validates them.
 //
-// Each operation exists for 8-bit and float arrays, in 2D and 3D: ndl's types are fixed at compile time.
+// Each operation exists for 8-bit and float arrays, in 2D, 3D and 4D: ndl's types are fixed at compile time.
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
@@ -44,7 +44,8 @@ Array<Out> byDimension(const Array<In>& in, Fn fn)
 	if (in.size() == 0) throw py::value_error("The array is empty.");
 	if (in.ndim() == 2) return apply<2, In, Out>(in, fn);
 	if (in.ndim() == 3) return apply<3, In, Out>(in, fn);
-	throw py::value_error("ndl_native works on 2D or 3D arrays.");
+	if (in.ndim() == 4) return apply<4, In, Out>(in, fn);
+	throw py::value_error("ndl_native works on 2D, 3D or 4D arrays.");
 }
 
 template<class T>
@@ -87,7 +88,7 @@ void define(py::module_& m)
 
 PYBIND11_MODULE(ndl_native, m)
 {
-	m.doc() = "A few of ndl's filters, on 2D and 3D uint8 or float32 NumPy arrays.";
+	m.doc() = "A few of ndl's filters, on 2D to 4D uint8 or float32 NumPy arrays.";
 	define<std::uint8_t>(m);
 	define<float>(m);
 }

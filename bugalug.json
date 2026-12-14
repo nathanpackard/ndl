@@ -38,9 +38,9 @@
       "python": []
     },
     "ai-assistant": {
-      "version": "2.3.0",
+      "version": "2.4.0",
       "scope": "builtin",
-      "hash": "12734f32647bf90a",
+      "hash": "c85fdfaf256efed3",
       "answers": {
         "name": "Assistant",
         "models": [
@@ -87,7 +87,8 @@
     "programs": [
       "c++",
       "g++",
-      "npm"
+      "npm",
+      "bwrap"
     ],
     "folders": [],
     "ai": []

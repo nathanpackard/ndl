@@ -1,7 +1,7 @@
 """The volume being played with: made here, filtered by ndl, and read by the page. Also its API.
 
-The operations are a fixed list with limits on every value: they're what the person and the assistant can
-ask for, and the limits keep bad sizes away from the C++ code (and keep each step reasonably quick)."""
+The operations have limits on every value: they keep bad sizes away from the C++ code (and keep each step
+reasonably quick). Anything else is Python the person reads and applies, run in a sandbox (server/sandbox.py)."""
 
 import struct
 import threading
@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from server import engine
+from server import engine, sandbox
 from server.toolkits.app_server import Reply
 
 
@@ -37,7 +37,13 @@ class Threshold(BaseModel):
     value: int = Field(128, ge=0, le=255)
 
 
-Step = Annotated[Union[Sphere, Blur, Median, Threshold], Field(discriminator="op")]
+class Python(BaseModel):
+    op: Literal["python"]
+    title: str = Field("code", max_length=100)
+    code: str = Field(min_length=1, max_length=20_000)
+
+
+Step = Annotated[Union[Sphere, Blur, Median, Threshold, Python], Field(discriminator="op")]
 
 
 class VolumeInfo(Reply):
@@ -47,6 +53,8 @@ class VolumeInfo(Reply):
     mean: float
     history: list[str]
     engine: bool = Field(description="whether ndl's filters can run")
+    python: bool = Field(description="whether Python can be run, sandboxed")
+    output: str = Field("", description="what the last Python run printed")
 
 
 def noisy_sphere(size, noise):
@@ -61,10 +69,27 @@ def noisy_sphere(size, noise):
 class Workspace:
     def __init__(self):
         self.lock = threading.Lock()
+        self.running = threading.Lock()  # one change at a time; looking goes on while code runs
+        self.output = ""
         self.run(Sphere(op="sphere"))
 
     def run(self, step):
+        with self.running:
+            if step.op == "python":
+                return self._python(step)
+            self._filter(step)
+
+    def _python(self, step):
+        data, printed = sandbox.run(step.code, self.data)
         with self.lock:
+            self.output = printed
+            if data is not None:
+                self.data = data
+                self.history.append(f"Python: {step.title}")
+
+    def _filter(self, step):
+        with self.lock:
+            self.output = ""
             if step.op == "sphere":
                 self.data = noisy_sphere(step.size, step.noise)
                 self.history = [f"noisy sphere (size {step.size}, noise {step.noise:g})"]
@@ -85,7 +110,7 @@ class Workspace:
         with self.lock:
             return VolumeInfo(shape=list(self.data.shape), min=int(self.data.min()), max=int(self.data.max()),
                               mean=round(float(self.data.mean()), 2), history=list(self.history),
-                              engine=engine.ndl is not None)
+                              engine=engine.ndl is not None, python=sandbox.missing() is None, output=self.output)
 
     def ndlv(self):
         """The volume in the viewer's binary format (see web/ndlviewer.js): axis 0 is the fastest-moving."""
@@ -112,6 +137,8 @@ def volume_router(workspace):
             workspace.run(step)
         except RuntimeError as e:
             raise HTTPException(503, str(e))
+        except ValueError as e:  # the Python code's own trouble, or what a filter can't do with this shape
+            raise HTTPException(400, str(e))
         return workspace.info()
 
     return r

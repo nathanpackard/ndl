@@ -58,7 +58,7 @@ export function App() {
     [show],
   );
 
-  const actions = operations(run);
+  const actions = operations(run, info?.python);
   const button = (name: string, label: string, needsEngine = true) => (
     <button
       className="btn"
@@ -71,9 +71,11 @@ export function App() {
 
   const onScreen = () =>
     info
-      ? `A 3D volume, shape ${info.shape.join("×")}, 8-bit, values ${info.min} to ${info.max}, mean ${info.mean}. ` +
+      ? `A ${info.shape.length}D volume, NumPy shape ${info.shape.join("×")}, 8-bit, values ${info.min} to ${info.max}, mean ${info.mean}. ` +
         `Made by, in order: ${info.history.join("; ")}. The slices are at position (${viewer.current?.cursor.join(", ")}).` +
-        (info.engine ? "" : " ndl's filters aren't available on this computer; only new spheres can be made.")
+        (info.output ? `\nThe last Python run printed:\n${info.output}` : "") +
+        (error ? `\nThe last operation failed: ${error}` : "") +
+        (info.engine ? "" : " ndl's filters aren't available on this computer.")
       : "The volume hasn't loaded.";
 
   return (
@@ -90,7 +92,7 @@ export function App() {
             <AssistantPanel
               context={onScreen}
               actions={actions}
-              suggestions={["What am I looking at?", "Clean up the noise", "Make a very noisy sphere"]}
+              suggestions={["What am I looking at?", "Clean up the noise", "Make a 4D cube"]}
             />
           ),
         },
@@ -105,6 +107,7 @@ export function App() {
       {error && <p role="alert">{error}</p>}
       {info && !info.engine && <p>ndl's filters are off: they couldn't be built. They need a C++ compiler and Python's development headers.</p>}
       <p className="muted">{busy ? "Working…" : info?.history.join(" → ")}</p>
+      {info?.output && <pre className="muted">{info.output}</pre>}
       <div className="viewer" ref={box} />
     </AppShell>
   );

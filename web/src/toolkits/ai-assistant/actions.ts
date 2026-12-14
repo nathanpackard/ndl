@@ -8,6 +8,8 @@ export interface Action {
   fields: Record<string, string>;
   /** A sentence for the user saying what will happen, or an Error saying why the values are no good. */
   describe: (values: Record<string, unknown>) => string | Error;
+  /** What exactly will run, when a sentence isn't enough (code, a command): shown in full above Apply. */
+  preview?: (values: Record<string, unknown>) => string;
   run: (values: Record<string, unknown>) => Promise<void> | void;
 }
 
@@ -15,6 +17,7 @@ export interface Proposal {
   action: Action;
   values: Record<string, unknown>;
   summary: string;
+  preview?: string;
 }
 
 export function instructions(actions: Action[]): string {
@@ -49,7 +52,7 @@ export function parseReply(text: string, actions: Action[]): { words: string; pr
     const action = actions.find((a) => a.name === name);
     const summary = action ? action.describe(values) : new Error(`It can't do “${name}”.`);
     if (summary instanceof Error) problems.push(summary.message);
-    else proposals.push({ action: action!, values, summary });
+    else proposals.push({ action: action!, values, summary, preview: action!.preview?.(values) });
     return "";
   });
   return { words: words.trim(), proposals, problems };

@@ -32,7 +32,7 @@ from .engine import AVAILABLE, Assistant, Conversation, Limit, Records, describe
 from .policy import EDIT_TOOLS, READ_TOOLS, Allow, Ask, Deny, FilesPolicy, Hold, diff_html_to_text, edit_preview, word_diff_html
 from .shell import command_refusal
 
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 HERE = ("127.0.0.1", "localhost", "::1")
 CONTEXT_HEADER = "x-assistant-context"
 

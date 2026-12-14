@@ -11,12 +11,17 @@ export interface components {
       history: string[];
       /** whether ndl's filters can run */
       engine: boolean;
+      /** whether Python can be run, sandboxed */
+      python: boolean;
+      /** what the last Python run printed */
+      output?: string;
     };
     Step:
       | { op: "sphere"; size?: number; noise?: number }
       | { op: "gaussian_blur"; sigma?: number }
       | { op: "median_filter"; radius?: number }
-      | { op: "threshold"; value?: number };
+      | { op: "threshold"; value?: number }
+      | { op: "python"; title?: string; code: string };
   };
 }
 

@@ -51,7 +51,8 @@ logs → `Records(logs=…)`.
 - **`context`** (page): what the person is looking at, in words. **`news`** (server): what happened since the
   last message.
 - **`actions`** (page): what it may propose doing in the app. Each has `name`, `description`, `fields`,
-  `describe(values)` (a sentence for the person, or an Error) and `run(values)`. Nothing runs until Apply. Check
+  `describe(values)` (a sentence for the person, or an Error) and `run(values)`; `preview(values)` when they must see
+  exactly what will run (code, a command). Nothing runs until Apply. Check
   every value in `describe`: it comes from a model.
 - **The team**, in the context's own files: `CLAUDE.md`, `.claude/rules/`, `.claude/agents/`, `.claude/skills/`.
 

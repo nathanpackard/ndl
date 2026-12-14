@@ -14,7 +14,14 @@ const number = (name: string, value: unknown, [min, max, usual]: Range, whole = 
   return n;
 };
 
-export function operations(run: (step: Step) => Promise<void>): Action[] {
+/** The program in a proposal: one string, or its lines. */
+const program = (code: unknown): string => {
+  const text = Array.isArray(code) ? code.join("\n") : code;
+  if (typeof text !== "string" || !text.trim() || text.length > 20000) throw new Error("There's no code to run.");
+  return text;
+};
+
+export function operations(run: (step: Step) => Promise<void>, python = false): Action[] {
   const action = (name: string, description: string, fields: Record<string, string>, say: (step: any) => string, step: (v: Record<string, unknown>) => Step): Action => ({
     name,
     description,
@@ -29,7 +36,24 @@ export function operations(run: (step: Step) => Promise<void>): Action[] {
     run: (values) => run(step(values)),
   });
 
+  const code: Action = {
+    name: "python",
+    description: "Run Python (np, ndl, volume; assign the new volume to result) in a sandbox.",
+    fields: { title: "a few words saying what it does", code: "the whole program, as a string" },
+    describe: (v) => {
+      try {
+        program(v.code);
+      } catch (e) {
+        return e as Error;
+      }
+      return `Run Python: ${String(v.title ?? "code").slice(0, 100)}`;
+    },
+    preview: (v) => program(v.code),
+    run: (v) => run({ op: "python", title: String(v.title ?? "code").slice(0, 100), code: program(v.code) }),
+  };
+
   return [
+    ...(python ? [code] : []),
     action(
       "sphere",
       "Replace the volume with a new noisy sphere (brightness 180 on a background of 50).",
