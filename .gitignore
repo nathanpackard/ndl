@@ -216,3 +216,5 @@ FakesAssemblies/
 
 # Visual Studio 6 workspace options file
 *.opt
+# the web app's page is source, not generated output (see *.html above)
+!web/page/*.html
