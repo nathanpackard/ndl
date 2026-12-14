@@ -1,0 +1,19 @@
+{
+  "schema": 2,
+  "id": "ndl",
+  "name": "ndl",
+  "description": "ndl: added to Bugalug from an existing folder. How to start and check it is still to be set up: ask the coding assistant to work it out.",
+  "hosting": "platform",
+  "runtime": {
+    "port": 8801
+  },
+  "check": [
+    "true"
+  ],
+  "toolkits": {},
+  "capabilities": {
+    "required": [],
+    "optional": []
+  },
+  "deviations": []
+}
