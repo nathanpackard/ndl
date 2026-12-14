@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bouncing donut</title>
+<style>
+	body { margin: 0; padding: 20px; background: #15171a; color: #e6e6e6; font: 14px system-ui, sans-serif; }
+	h1 { font-size: 1.3rem; margin: 0 0 4px; }
+	p { color: #9aa0a6; margin: 0 0 16px; }
+	.views { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+	canvas { width: min(512px, 90vw); aspect-ratio: 1; background: #000; border: 1px solid #333; border-radius: 6px; image-rendering: pixelated; }
+	#volume { cursor: grab; touch-action: none; }
+	.controls { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; align-items: flex-start; }
+	button, select { font: inherit; }
+	.status { font-family: monospace; font-size: 12px; color: #9aa0a6; margin-top: 16px; }
+</style>
+</head>
+<body>
+<h1>Bouncing donut</h1>
+<p>A torus made fresh on the server about 15 times a second. Drag the left picture to turn it.</p>
+<div class="views">
+	<div>
+		<canvas id="volume" width="256" height="256" aria-label="The donut in 3D"></canvas>
+		<div class="controls" id="volumeControls">
+			<label>Picture size <select id="size">
+				<option value="128">128 (fastest)</option>
+				<option value="256" selected>256</option>
+				<option value="384">384</option>
+				<option value="512">512 (slowest)</option>
+			</select></label>
+		</div>
+	</div>
+	<div>
+		<canvas id="slice" width="48" height="48" aria-label="One slice through the donut"></canvas>
+		<div class="controls">
+			<label>Slice (z) <input type="range" id="z" min="0" max="47" value="24"> <span id="zValue">24</span></label>
+		</div>
+	</div>
+</div>
+<div class="status"><span id="status">connecting…</span> · <span id="fps">–</span> frames a second</div>
+
+<script src="../../web/ndlviewer.js"></script>
+<script>
+(function () {
+	'use strict';
+	var V = window.NDLViewer;
+	var connection = new V.RemoteConnection('ws://' + location.host);
+	connection.onStatus(function (text) { document.getElementById('status').textContent = text; });
+
+	// the data is {x, y, z, time}; the server keeps time at the newest frame
+	var volumeRenderer = new V.RemoteRenderer(connection, 'volume');
+	var volume = new V.Viewport(document.getElementById('volume'), volumeRenderer,
+		{ id: 'volume', axisA: 0, axisB: 1, axisC: 2, outputWidth: 256, outputHeight: 256, windowMin: 0, windowMax: 255 });
+	var controls = document.getElementById('volumeControls');
+	var rotation = V.Controls.createRotationControl(controls, volume, { x: 0, y: 0, z: 0 });
+	var alpha = V.Controls.createAlphaControl(controls, volume, 50);
+	V.Controls.createWindowLevelControl(controls, volume, { min: 0, max: 255 }, 0);
+	V.Controls.createButton(controls, 'Reset', function () {
+		rotation.reset();
+		alpha.setValue(50);
+		volume.setAlphaScale(0.5);
+		volume.setWindow(0, 255);
+	});
+	document.getElementById('size').addEventListener('change', function () {
+		volume.outputWidth = volume.outputHeight = Number(this.value);
+		volume.redraw();
+	});
+	volume.onFrame = function () {
+		if (volume.rotation) V.drawAxisGizmo(volume.surface.getContext('2d'), volume.rotation, ['#ff6b6b', '#69db7c', '#74c0fc'], ['x', 'y', 'z']);
+		document.getElementById('fps').textContent = volume.fps ? volume.fps.toFixed(1) : '–';
+	};
+	volumeRenderer.create(volume);
+
+	// dragging the picture moves the same sliders: sideways turns about y, up and down about x
+	var from = null;
+	function turn(slider, by) {
+		var angle = (Number(slider.value) + by + 540) % 360 - 180;
+		slider.value = String(Math.round(angle));
+		slider.dispatchEvent(new Event('input'));
+	}
+	var canvas = volume.surface;
+	canvas.addEventListener('pointerdown', function (e) { from = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId); });
+	canvas.addEventListener('pointerup', function () { from = null; });
+	canvas.addEventListener('pointercancel', function () { from = null; });
+	canvas.addEventListener('pointermove', function (e) {
+		if (!from) return;
+		var dx = e.clientX - from[0], dy = e.clientY - from[1];
+		if (Math.abs(dx) < 2 && Math.abs(dy) < 2) return;
+		from = [e.clientX, e.clientY];
+		turn(rotation.ctls.y.slider, dx / 2);
+		turn(rotation.ctls.x.slider, -dy / 2);
+	});
+
+	var sliceRenderer = new V.RemoteRenderer(connection, 'slice');
+	var slice = new V.Viewport(document.getElementById('slice'), sliceRenderer,
+		{ id: 'slice', axisI: 0, axisJ: 1, fixed: { '2': 24 }, windowMin: 0, windowMax: 255 });
+	sliceRenderer.create(slice);
+	document.getElementById('z').addEventListener('input', function () {
+		document.getElementById('zValue').textContent = this.value;
+		slice.fixed = { '2': Number(this.value) };
+		slice.redraw();
+	});
+})();
+</script>
+</body>
+</html>
