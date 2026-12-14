@@ -47,7 +47,7 @@ pip install -r requirements.txt
 python -m server --port 8801
 ```
 
-Its server is in `server/`, its page in `web/page/`, and its tests run with `python -m unittest discover -s tests -t .` (they don't build or test the C++ library).
+Its server is in `server/`, its page in `web/page/`, and its tests run with `python check.py`, which first installs any missing packages into `.venv` (they don't build or test the C++ library).
 
 ## Generating Documentation
 

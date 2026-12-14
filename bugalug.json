@@ -16,13 +16,7 @@
   ],
   "check": [
     "python",
-    "-m",
-    "unittest",
-    "discover",
-    "-s",
-    "tests",
-    "-t",
-    "."
+    "check.py"
   ],
   "toolkits": {
     "app-server": {
