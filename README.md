@@ -38,6 +38,17 @@ The unit tests are split across several GoogleTest-based executables in `unitTes
 
 For local dev/test iteration with every `assert()` in the codebase active (e.g. `Image::at()`'s bounds check) but without a plain Debug build's full `-O0` cost, build with `-DCMAKE_BUILD_TYPE=Checked` -- optimized like `RelWithDebInfo`, but (unlike every stock CMake build type except `Debug`) deliberately doesn't define `NDEBUG`.
 
+## Web App
+
+A small web app that shows a sample volume in ndl's viewer. It answers only this computer.
+
+```
+pip install -r requirements.txt
+python -m server --port 8801
+```
+
+Its server is in `server/`, its page in `web/page/`, and its tests run with `python -m unittest discover -s tests -t .` (they don't build or test the C++ library).
+
 ## Generating Documentation
 
 API documentation is generated with [Doxygen](https://www.doxygen.nl/) (graphviz is optional, for class/collaboration diagrams):

@@ -2,15 +2,41 @@
   "schema": 2,
   "id": "ndl",
   "name": "ndl",
-  "description": "ndl: added to Bugalug from an existing folder. How to start and check it is still to be set up: ask the coding assistant to work it out.",
+  "description": "ndl: a header-only C++ library for N-dimensional image processing, with a web app that shows volumes in ndl's viewer.",
   "hosting": "platform",
   "runtime": {
     "port": 8801
   },
-  "check": [
-    "true"
+  "start": [
+    "python",
+    "-m",
+    "server",
+    "--port",
+    "{port}"
   ],
-  "toolkits": {},
+  "check": [
+    "python",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "tests",
+    "-t",
+    "."
+  ],
+  "toolkits": {
+    "app-server": {
+      "version": "1.1.0",
+      "scope": "builtin",
+      "hash": "0fd6599331c4b6c3",
+      "answers": {},
+      "python": [
+        "fastapi",
+        "httpx2",
+        "uvicorn"
+      ]
+    }
+  },
   "capabilities": {
     "required": [],
     "optional": []

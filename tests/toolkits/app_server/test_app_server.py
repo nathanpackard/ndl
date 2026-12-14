@@ -1,0 +1,120 @@
+"""app-server toolkit: contract tests. They run in every app that uses the toolkit (vendored to
+tests/toolkits/app-server/), against the app's own copy (server/toolkits/app_server/)."""
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from server.toolkits.app_server import CONTEXT_ENV, Outside, context_from, create, inside
+
+
+class AppServer(unittest.TestCase):
+    def setUp(self):
+        self.dist = Path(tempfile.mkdtemp())
+        (self.dist / "assets").mkdir()
+        (self.dist / "index.html").write_text('<script src="/assets/main-abc123.js"></script>')
+        (self.dist / "assets" / "main-abc123.js").write_text("console.log(1)")
+        (self.dist / "favicon.svg").write_text("<svg/>")
+        self.app = create("Test App", Path("/data/ctx"), web_dist=self.dist)
+
+        @self.app.get("/api/hello")
+        def hello() -> dict:
+            return {"hi": True}
+
+        self.client = TestClient(self.app)
+
+    def test_health(self):
+        r = self.client.get("/api/health")
+        self.assertEqual(r.json(), {"ok": True, "app": "Test App", "context": "/data/ctx"})
+
+    def test_the_page_is_always_sent_in_full(self):
+        # A browser holding a newer copy asks "modified since?" / "still this one?"; an undone change
+        # puts back an older page, so the answer must be the page itself, never 304.
+        r = self.client.get("/", headers={"If-Modified-Since": "Fri, 01 Jan 2100 00:00:00 GMT",
+                                          "If-None-Match": "*"})
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("main-abc123.js", r.text)
+        self.assertEqual(r.headers["cache-control"], "no-cache")
+        self.assertNotIn("etag", r.headers)
+        self.assertNotIn("last-modified", r.headers)
+        r = self.client.get("/favicon.svg", headers={"If-None-Match": "*"})
+        self.assertEqual((r.status_code, r.headers["cache-control"]), (200, "no-cache"))
+
+    def test_built_assets_are_cached_for_good(self):
+        r = self.client.get("/assets/main-abc123.js")
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("immutable", r.headers["cache-control"])
+
+    def test_web_routes_get_the_page_and_api_routes_are_not_shadowed(self):
+        self.assertIn("main-abc123.js", self.client.get("/books/42/edit").text)
+        self.assertEqual(self.client.get("/api/hello").json(), {"hi": True})
+        self.assertEqual(self.client.get("/api/nothing-here").status_code, 404)
+        self.assertEqual(self.client.get("/../../etc/passwd").status_code, 200)  # the page, not the file
+        self.assertNotIn("root:", self.client.get("/..%2F..%2Fetc%2Fpasswd").text)
+
+    def test_not_built_yet_says_so(self):
+        client = TestClient(create("Bare", None, web_dist=Path(tempfile.mkdtemp())))
+        r = client.get("/")
+        self.assertEqual(r.status_code, 503)
+        self.assertIn("setup.sh", r.text)
+        self.assertIsNone(client.get("/api/health").json()["context"])
+
+    def test_the_context_comes_only_from_bugalug(self):
+        old = os.environ.pop(CONTEXT_ENV, None)
+        try:
+            self.assertIsNone(context_from(None))
+            os.environ[CONTEXT_ENV] = "/somewhere/ctx"
+            self.assertEqual(context_from(None), Path("/somewhere/ctx"))
+            self.assertEqual(context_from("/given"), Path("/given"))  # the argument wins
+        finally:
+            os.environ.pop(CONTEXT_ENV, None)
+            if old is not None:
+                os.environ[CONTEXT_ENV] = old
+
+    def test_the_api_is_described(self):
+        spec = self.client.get("/openapi.json").json()
+        self.assertIn("/api/health", spec["paths"])
+        self.assertNotIn("/{path}", spec["paths"])  # the page isn't part of the API
+
+
+class Security(unittest.TestCase):
+    def setUp(self):
+        self.app = create("Test App", max_body=20, hosts=["studio.local"])
+
+        @self.app.post("/api/note")
+        def note(body: dict) -> dict:
+            return body
+
+        self.client = TestClient(self.app, base_url="http://127.0.0.1:8800")
+
+    def test_only_its_own_names(self):
+        self.assertEqual(self.client.get("/api/health").status_code, 200)
+        self.assertEqual(self.client.get("/api/health", headers={"Host": "studio.local:8800"}).status_code, 200)
+        self.assertEqual(self.client.get("/api/health", headers={"Host": "evil.example"}).status_code, 403)
+
+    def test_another_sites_page_changes_nothing(self):
+        ok = self.client.post("/api/note", json={"a": 1}, headers={"Origin": "http://localhost:5173"})
+        self.assertEqual(ok.status_code, 200)
+        for origin in ("https://evil.example", "null"):
+            self.assertEqual(self.client.post("/api/note", json={}, headers={"Origin": origin}).status_code, 403)
+
+    def test_too_much_is_refused(self):
+        self.assertEqual(self.client.post("/api/note", json={"a": "x" * 40}).status_code, 413)
+        chunks = iter([b'{"a": "', b"x" * 40, b'"}'])  # no length given: counted as it arrives
+        r = self.client.post("/api/note", content=chunks, headers={"Content-Type": "application/json"})
+        self.assertEqual(r.status_code, 413)
+
+    def test_careful_headers(self):
+        h = self.client.get("/api/health").headers
+        self.assertEqual(h["x-content-type-options"], "nosniff")
+        self.assertIn("frame-ancestors 'self' http://127.0.0.1:*", h["content-security-policy"])
+
+    def test_paths_stay_inside(self):
+        folder = Path(tempfile.mkdtemp())
+        self.assertEqual(inside(folder, "a/b.txt"), folder.resolve() / "a" / "b.txt")
+        (folder / "out").symlink_to("/etc")
+        for bad in ("../x", "/etc/passwd", "out/passwd"):
+            with self.assertRaises(Outside):
+                inside(folder, bad)

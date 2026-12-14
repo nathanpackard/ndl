@@ -9,6 +9,7 @@ CTestTestfile.cmake
 cmake_install.cmake
 DartConfiguration.tcl
 compile_commands.json
+__pycache__/
 *.o
 
 ## Ignore Visual Studio temporary files, build results, and
