@@ -44,6 +44,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assistant/guidance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Guidance
+         * @description The standing rules, helpers and skills the assistant works from here.
+         */
+        get: operations["read_guidance_api_assistant_guidance_get"];
+        /**
+         * Write Guidance
+         * @description The person's own change to one of them.
+         */
+        put: operations["write_guidance_api_assistant_guidance_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/learned": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep Lesson
+         * @description Keep something from a conversation, as the person worded it, for next time.
+         */
+        post: operations["keep_lesson_api_assistant_learned_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assistant/conversations": {
         parameters: {
             query?: never;
@@ -362,6 +406,45 @@ export interface components {
             /** Message */
             message: string;
         };
+        /** Guidance */
+        Guidance: {
+            /**
+             * Kind
+             * @description rules, agent (a helper) or skill
+             */
+            kind: string;
+            /** Name */
+            name: string;
+            /** File */
+            file: string;
+            /** Text */
+            text: string;
+        };
+        /** GuidanceChange */
+        GuidanceChange: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "rules" | "agent" | "skill";
+            /** Name */
+            name: string;
+            /**
+             * Text
+             * @description empty removes the file
+             */
+            text: string;
+        };
+        /** GuidanceFiles */
+        GuidanceFiles: {
+            /** Files */
+            files: components["schemas"]["Guidance"][];
+            /**
+             * Helpers
+             * @description this app uses helpers and skills, so they can be added
+             */
+            helpers: boolean;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -380,6 +463,11 @@ export interface components {
              * @default
              */
             note: string;
+        };
+        /** Lesson */
+        Lesson: {
+            /** Text */
+            text: string;
         };
         /** LimitView */
         LimitView: {
@@ -473,6 +561,12 @@ export interface components {
             available: boolean;
             /** Name */
             name: string;
+            /**
+             * Guidance
+             * @description the person can read and change what it works from
+             * @default false
+             */
+            guidance: boolean;
             /** Modes */
             modes: {
                 [key: string]: string;
@@ -624,6 +718,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Team"];
+                };
+            };
+        };
+    };
+    read_guidance_api_assistant_guidance_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuidanceFiles"];
+                };
+            };
+        };
+    };
+    write_guidance_api_assistant_guidance_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuidanceChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuidanceFiles"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    keep_lesson_api_assistant_learned_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Lesson"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuidanceFiles"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

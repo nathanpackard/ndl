@@ -45,3 +45,9 @@
 .ai-team h4 { margin: 8px 0 2px; }
 .ai-team ul { margin: 0; padding-left: 18px; }
 .ai-team { overflow-y: auto; }
+.ai-pane { max-height: 45%; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.ai-pane ul { margin: 0; padding-left: 18px; }
+.ai-pane h4 { margin: 4px 0 0; }
+.ai-pane pre { margin: 0; white-space: pre-wrap; font: inherit; font-size: 0.85em; }
+.ai-panel .ai-pane textarea { width: 100%; box-sizing: border-box; }
+.ai-pane > * { flex-shrink: 0; }

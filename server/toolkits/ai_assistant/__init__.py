@@ -19,7 +19,7 @@ a message, follow the reply as it streams, approve or decline each proposed edit
 
 import asyncio
 import json
-from typing import Any, Callable, Optional, Union
+from typing import Any, Callable, Literal, Optional, Union
 from urllib.parse import unquote, urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
@@ -32,7 +32,7 @@ from .engine import AVAILABLE, Assistant, Conversation, Limit, Records, describe
 from .policy import EDIT_TOOLS, READ_TOOLS, Allow, Ask, Deny, FilesPolicy, Hold, diff_html_to_text, edit_preview, word_diff_html
 from .shell import command_refusal
 
-VERSION = "2.1.0"
+VERSION = "2.3.0"
 HERE = ("127.0.0.1", "localhost", "::1")
 CONTEXT_HEADER = "x-assistant-context"
 
@@ -76,6 +76,28 @@ class Finding(Reply):
     message: str
 
 
+class Guidance(Reply):
+    kind: str = Field(description="rules, agent (a helper) or skill")
+    name: str
+    file: str
+    text: str
+
+
+class GuidanceFiles(Reply):
+    files: list[Guidance]
+    helpers: bool = Field(description="this app uses helpers and skills, so they can be added")
+
+
+class GuidanceChange(BaseModel):
+    kind: Literal["rules", "agent", "skill"]
+    name: str
+    text: str = Field(description="empty removes the file")
+
+
+class Lesson(BaseModel):
+    text: str
+
+
 class Node(Reply):
     id: str
     name: str
@@ -93,6 +115,7 @@ class Team(Reply):
 class Overview(Reply):
     available: bool
     name: str
+    guidance: bool = Field(False, description="the person can read and change what it works from")
     modes: dict[str, str]
     models: list[Model]
     model: str = Field("", description="the one used unless the person picks another")
@@ -212,7 +235,7 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
     def overview(a: Assistant = Depends(pick)) -> Overview:
         """Whether the assistant can run, its modes and models, its usage limit, and past conversations."""
         offered, crew = a.choices(), a.team()
-        return Overview(team=bool(crew["agents"] or crew["skills"]), available=bool(offered), name=a.name, modes=a.modes, models=offered, model=a.model(),
+        return Overview(guidance="guidance" in a.features, team=bool(crew["agents"] or crew["skills"]), available=bool(offered), name=a.name, modes=a.modes, models=offered, model=a.model(),
                         limit=a.limit.view(), conversations=a.records.list())
 
     @r.get("/team", response_model=Team)
@@ -221,6 +244,40 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
         found = a.team()
         return Team(agents=found["agents"], skills=found["skills"], findings=team.health(found),
                     **team.graph(found, a.name))
+
+    def shaped(a: Assistant) -> Assistant:
+        if "guidance" not in a.features:
+            raise HTTPException(404, "This app's assistant doesn't have guidance files.")
+        return a
+
+    def listed(a: Assistant) -> GuidanceFiles:
+        helpers = "team" in a.features
+        return GuidanceFiles(files=[g for g in team.guidance(a.workdir()) if helpers or g["kind"] == "rules"], helpers=helpers)
+
+    def keeping(act, a: Assistant) -> GuidanceFiles:
+        try:
+            act(a.workdir())
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return listed(a)
+
+    @r.get("/guidance", response_model=GuidanceFiles)
+    def read_guidance(a: Assistant = Depends(pick)) -> GuidanceFiles:
+        """The standing rules, helpers and skills the assistant works from here."""
+        return listed(shaped(a))
+
+    @r.put("/guidance", response_model=GuidanceFiles)
+    def write_guidance(change: GuidanceChange, a: Assistant = Depends(pick)) -> GuidanceFiles:
+        """The person's own change to one of them."""
+        shaped(a)
+        if change.kind != "rules" and "team" not in a.features:
+            raise HTTPException(400, "This app's assistant doesn't use helpers or skills.")
+        return keeping(lambda root: team.save(root, change.kind, change.name, change.text), a)
+
+    @r.post("/learned", response_model=GuidanceFiles)
+    def keep_lesson(lesson: Lesson, a: Assistant = Depends(pick)) -> GuidanceFiles:
+        """Keep something from a conversation, as the person worded it, for next time."""
+        return keeping(lambda root: team.learn(root, lesson.text), shaped(a))
 
     @r.post("/conversations", response_model=Created)
     async def new_conversation(req: NewConversation, a: Assistant = Depends(pick)) -> Created:

@@ -65,7 +65,7 @@ First option (recommended)
 Second option
 ```"""
 # what an app may leave out; what it leaves out isn't offered to the AI or shown to the person
-FEATURES = ("files", "team", "choices")
+FEATURES = ("files", "team", "choices", "guidance")
 # the answers to "Which kinds of AI may it use?", as model providers
 PROVIDERS_OF = {"on this computer": ("ollama",), "Claude login": ("claude",), "API keys": ("anthropic", "google", "openai")}
 QUEUE_LIST_THRESHOLD = 3       # more queued messages than this: suggest putting them on the backlog

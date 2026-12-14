@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Action, instructions, parseChoices, parseReply } from "./actions";
+import { History, LEARN, lessonIn, Lesson, Told, Guidance } from "./extras";
 import { type AssistantEvent, assistantClient, type ConversationView, follow, type Model, type Overview, problem, type QueueItem, type Team } from "./client";
 import "./assistant.css";
 
@@ -54,6 +55,8 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
   const [live, setLive] = useState(""); // the answer being written
   const [applied, setApplied] = useState<Record<string, Applied>>({});
   const [team, setTeam] = useState<Team | null>(null);
+  const [view, setView] = useState<"" | "history" | "told" | "guidance">("");
+  const show = (what: typeof view) => setView((v) => (v === what ? "" : what));
   const fresh = useRef(0); // turns from this one on are this sitting's: their suggestions can still be applied
   const [info, setInfo] = useState<Overview | null>(null);
   const [cid, setCid] = useState<string | undefined>(conversation);
@@ -181,6 +184,26 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
       mark(`Couldn't apply: ${(e as Error).message}`);
     }
   };
+  const openConversation = async (id: string) => {
+    following.current?.abort();
+    setView("");
+    setApplied({});
+    setLive("");
+    setCid(id);
+    shown.current = id;
+    kept.set(lastKey, id);
+    const v = await load(id);
+    if (!v) return;
+    fresh.current = v.busy ? v.turns.length - 1 : v.turns.length;
+    if (v.busy) watch(id, v.turns.at(-1)?.events.length ?? 0);
+  };
+  const toggleHistory = async () => {
+    if (view !== "history") {
+      const { data } = await api.GET("/api/assistant");
+      if (data) setInfo(data);
+    }
+    show("history");
+  };
   const showTeam = async () => {
     if (team) return setTeam(null);
     const { data, error } = await api.GET("/api/assistant/team");
@@ -217,6 +240,14 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
               Stop
             </button>
           )}
+          <button className="ai-link" aria-pressed={view === "history"} onClick={toggleHistory}>
+            Earlier
+          </button>
+          {info?.guidance && (
+            <button className="ai-link" aria-pressed={view === "guidance"} onClick={() => show("guidance")}>
+              Guidance
+            </button>
+          )}
           {info?.team && (
             <button className="ai-link" aria-pressed={!!team} onClick={showTeam}>
               Team
@@ -251,6 +282,8 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
       )}
       {current?.sends_to && <p className="ai-muted ai-small">What you discuss here is sent to {current.sends_to}.</p>}
       {team && <TeamView team={team} name={name} />}
+      {view === "history" && <History past={info?.conversations ?? []} current={cid} onOpen={openConversation} />}
+      {view === "guidance" && <Guidance api={api} onAsk={(helper) => { setDraft(`Ask ${helper} to `); setView(""); }} />}
       {info && !info.available && <p className="ai-banner">The assistant can't start here (its AI isn't set up).</p>}
       {limit && limit.state !== "ok" && (
         <p className={`ai-banner ai-${limit.state}`} role="status">
@@ -266,7 +299,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
             {t.events.map((e, i) => {
               const ev = e as unknown as AssistantEvent;
               if (ev.type !== "text") return <Event key={i} ev={ev} onAnswer={answer} onUndo={undo} />;
-              const offer = parseChoices(ev.text);
+              const offer = parseChoices(ev.text.replace(/```learned\n[\s\S]*?```/g, "").trim());
               const { words, proposals, problems } = parseReply(offer.words, actions);
               return (
                 <div key={i}>
@@ -309,6 +342,13 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
           {error}
         </p>
       )}
+      {!busy && info?.guidance && turns.length > 0 && <Lesson api={api} offered={lessonIn(turns.at(-1)!)} onAsk={() => send(LEARN)} />}
+      <div className="ai-row">
+        <button className="ai-link ai-small" aria-expanded={view === "told"} onClick={() => show("told")}>
+          What it’s told
+        </button>
+      </div>
+      {view === "told" && <Told looking={context?.() ?? ""} actions={actions} />}
       {queue.length > 0 && cid && <Queue api={api} cid={cid} items={queue} onChange={setQueue} />}
       <form
         className="ai-composer"

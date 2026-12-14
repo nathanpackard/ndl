@@ -128,4 +128,46 @@ describe("AssistantPanel", () => {
     expect(await screen.findByText("Applied")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Make it darker (recommended)" })).toBeTruthy();
   });
+
+  it("opens an earlier conversation, and shows what it will be told", async () => {
+    const server = fakeServer({
+      "GET /api/assistant": () => ({ ...overview(), conversations: [{ id: "old", title: "About the ending", created: 1, updated: 1, mode: "chat", turns: 1 }] }),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "old", title: "About the ending", mode: "chat", busy: false, queue: [],
+        turns: [{ time: 1, text: "Is it too sad?", cost: 0, events: [{ type: "text", text: "A little." }] }] }),
+    });
+    render(<AssistantPanel context={() => "Chapter nine."} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Earlier" }));
+    await userEvent.click(await screen.findByRole("button", { name: "About the ending" }));
+    expect(await screen.findByText("A little.")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "What it’s told" }));
+    expect(screen.getByText("Chapter nine.")).toBeTruthy();
+    expect(server.unknown).toEqual([]);
+  });
+
+  it("lets the person change what it works from, and keep what was learned only when they say", async () => {
+    const files = { helpers: true, files: [{ kind: "agent", name: "editor", file: ".claude/agents/editor.md", text: "Be kind." }] };
+    const said = "Here:\n```learned\nPrefers short lines.\n```";
+    const server = fakeServer({
+      "GET /api/assistant": () => ({ ...overview(), guidance: true }),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c9", title: "t", mode: "chat", busy: false, queue: [],
+        turns: [{ time: 1, text: "learn", cost: 0, events: [{ type: "text", text: said }] }] }),
+      "GET /api/assistant/guidance": () => files,
+      "PUT /api/assistant/guidance": () => files,
+      "POST /api/assistant/learned": () => files,
+    });
+    render(<AssistantPanel conversation="c9" />);
+    const keep = await screen.findByLabelText("What to keep");
+    expect((keep as HTMLTextAreaElement).value).toBe("Prefers short lines.");
+    expect(server.calls("POST /api/assistant/learned")).toEqual([]);
+    await userEvent.type(keep, " Always.");
+    await userEvent.click(screen.getByRole("button", { name: "Keep" }));
+    expect(server.calls("POST /api/assistant/learned")[0].body).toEqual({ text: "Prefers short lines. Always." });
+    await userEvent.click(screen.getByRole("button", { name: "Guidance" }));
+    await userEvent.click(await screen.findByRole("button", { name: "editor" }));
+    await userEvent.type(screen.getByLabelText("Text of editor"), " Be brief.");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(server.calls("PUT /api/assistant/guidance")[0].body).toEqual({ kind: "agent", name: "editor", text: "Be kind. Be brief." });
+    await userEvent.click(await screen.findByRole("button", { name: "Ask" }));
+    expect((screen.getByLabelText("Message to Chef") as HTMLTextAreaElement).value).toBe("Ask editor to ");
+  });
 });

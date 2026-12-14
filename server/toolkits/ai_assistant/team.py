@@ -62,6 +62,60 @@ def load(root):
     return {"agents": agents, "skills": skills}
 
 
+# ---------------------------------------------------------------- the files a person can read and change
+
+KINDS = ("rules", "agent", "skill")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,60}")
+
+
+def _path(root, kind, name):
+    """Where a piece of guidance lives. ValueError for a name that isn't one, or a place outside the context."""
+    root = Path(root).resolve()
+    if kind not in KINDS or not NAME.fullmatch(name or ""):
+        raise ValueError("A name is letters, numbers, - and _.")
+    if kind == "rules":
+        path = root / "CLAUDE.md" if name == "CLAUDE" else root / ".claude/rules" / f"{name}.md"
+    elif kind == "agent":
+        path = root / ".claude/agents" / f"{name}.md"
+    else:
+        path = root / ".claude/skills" / name / "SKILL.md"
+    if not path.resolve().is_relative_to(root):  # (a link pointing elsewhere)
+        raise ValueError("That file isn't inside this folder.")
+    return path
+
+
+def guidance(root):
+    """Every rules, helper and skill file of the context: [{"kind", "name", "file", "text"}]."""
+    root = Path(root)
+    found = [("rules", "CLAUDE", root / "CLAUDE.md"),
+             *[("rules", f.stem, f) for f in sorted((root / ".claude/rules").glob("*.md"))],
+             *[("agent", f.stem, f) for f in sorted((root / ".claude/agents").glob("*.md"))],
+             *[("skill", f.parent.name, f) for f in sorted((root / ".claude/skills").glob("*/SKILL.md"))]]
+    return [{"kind": kind, "name": name, "file": f.relative_to(root).as_posix(), "text": t}
+            for kind, name, f in found if NAME.fullmatch(name) and (t := _read(f, root))]
+
+
+def save(root, kind, name, text):
+    """Write one of them (empty text removes it)."""
+    path = _path(root, kind, name)
+    if len(text) > LIMIT:
+        raise ValueError(f"That's longer than the {LIMIT:,} characters a model is given.")
+    if not text.strip():
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text.rstrip() + "\n", encoding="utf-8")
+
+
+def learn(root, lesson):
+    """Add what the person chose to keep from a conversation to the standing rules (.claude/rules/learned.md)."""
+    if not lesson.strip():
+        raise ValueError("There's nothing to keep.")
+    path = _path(root, "rules", "learned")
+    before = _read(path, root).rstrip() or "# Learned from conversations"
+    save(root, "rules", "learned", f"{before}\n\n{lesson.strip()}")
+
+
 def introduce(team):
     """What a model is told about its team ("" when there is none)."""
     out = []

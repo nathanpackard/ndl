@@ -15,7 +15,7 @@ from claude_agent_sdk import (AssistantMessage, PermissionResultAllow, RateLimit
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from server.toolkits.ai_assistant import Assistant, FilesPolicy, Records, loop, router
+from server.toolkits.ai_assistant import Assistant, FilesPolicy, Records, loop, router, team
 from server.toolkits.app_server import limits
 
 
@@ -439,6 +439,32 @@ class OtherModels(unittest.TestCase):
             self.assertEqual(here.get("/api/assistant", headers={**headers, **bad}).status_code, 403, bad)
         elsewhere = TestClient(app, client=("10.0.0.5", 1234))
         self.assertEqual(elsewhere.get("/api/assistant", headers=headers).status_code, 403)
+
+
+class Guidance(Base):
+    """The rules, helpers and skills: the person can read and change them, inside their own folder only."""
+
+    def test_saved_read_and_removed(self):
+        team.save(self.root, "agent", "editor", "---\ndescription: edits\n---\nBe kind.")
+        team.learn(self.root, "- Short lines.")
+        team.learn(self.root, "- No adverbs.")
+        found = {(g["kind"], g["name"]): g["text"] for g in team.guidance(self.root)}
+        self.assertIn("Be kind.", found[("agent", "editor")])
+        self.assertIn("- Short lines.\n\n- No adverbs.", found[("rules", "learned")])
+        self.assertIn("No adverbs", team.rules(self.root))  # a model is given what was kept
+        team.save(self.root, "agent", "editor", "")
+        self.assertEqual([g["name"] for g in team.guidance(self.root)], ["learned"])
+
+    def test_nothing_outside_the_folder(self):
+        for kind, name in (("rules", "../x"), ("agent", "a/b"), ("skill", ".."), ("hooks", "x")):
+            with self.assertRaises(ValueError):
+                team.save(self.root, kind, name, "x")
+        elsewhere = Path(tempfile.mkdtemp())
+        (self.root / ".claude").mkdir(exist_ok=True)
+        (self.root / ".claude" / "rules").symlink_to(elsewhere)
+        with self.assertRaises(ValueError):
+            team.save(self.root, "rules", "x", "text")
+        self.assertEqual(list(elsewhere.iterdir()), [])
 
 
 class CreatorsAnswers(unittest.TestCase):
