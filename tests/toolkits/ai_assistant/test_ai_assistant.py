@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from server.toolkits.ai_assistant import Assistant, FilesPolicy, Records, loop, router
+from server.toolkits.app_server import limits
 
 
 class FakeClient:
@@ -438,6 +439,33 @@ class OtherModels(unittest.TestCase):
             self.assertEqual(here.get("/api/assistant", headers={**headers, **bad}).status_code, 403, bad)
         elsewhere = TestClient(app, client=("10.0.0.5", 1234))
         self.assertEqual(elsewhere.get("/api/assistant", headers=headers).status_code, 403)
+
+
+class CreatorsAnswers(unittest.TestCase):
+    """What the creator chose in the setup questions holds, whatever the app's code asks for."""
+
+    def assistant(self, **answers):
+        with mock.patch.object(limits, "answers", return_value=answers):
+            folder = Path(tempfile.mkdtemp())
+            return Assistant("t", workdir=lambda: folder, records=Records(lambda: folder, logs=lambda: folder / "logs"),
+                             policy=FilesPolicy(root=lambda: folder), prompt=lambda c: "")
+
+    def test_nothing_chosen_changes_nothing(self):
+        a = self.assistant()
+        self.assertIn("files", a.features)
+        self.assertEqual(a.forbidden("Edit"), "")
+
+    def test_models_files_helpers_and_logs_are_narrowed(self):
+        a = self.assistant(models=["on this computer"], files="read", team=False, logs=False)
+        self.assertEqual(a.providers, ("ollama",))
+        self.assertNotIn("team", a.features)
+        self.assertIsNone(a.records.logs)
+        self.assertEqual(a.forbidden("Read"), "")
+        self.assertIn("doesn't change", a.forbidden("Write"))
+        a = self.assistant(files="nothing")
+        self.assertNotIn("files", a.features)
+        for tool in ("Read", "Edit", "Bash"):
+            self.assertTrue(a.forbidden(tool), tool)
 
 
 class SharedContexts(Base):

@@ -20,9 +20,9 @@
   ],
   "toolkits": {
     "app-server": {
-      "version": "1.1.0",
+      "version": "1.2.0",
       "scope": "builtin",
-      "hash": "0fd6599331c4b6c3",
+      "hash": "8da7ea604cefaab1",
       "answers": {},
       "python": [
         "fastapi",
@@ -38,9 +38,9 @@
       "python": []
     },
     "ai-assistant": {
-      "version": "2.1.0",
+      "version": "2.2.0",
       "scope": "builtin",
-      "hash": "5e1102a8b89a8ec9",
+      "hash": "177c80738d1bbddc",
       "answers": {
         "name": "Assistant",
         "models": [
@@ -57,12 +57,39 @@
       },
       "python": [
         "claude-agent-sdk"
-      ]
+      ],
+      "reach": {
+        "network": [
+          "api.anthropic.com",
+          "api.openai.com",
+          "generativelanguage.googleapis.com"
+        ],
+        "programs": [
+          "claude",
+          "git",
+          "sh"
+        ],
+        "ai": [
+          "Anthropic, Google or OpenAI with the person's own key",
+          "Claude (Anthropic)",
+          "a model on this computer"
+        ]
+      }
     }
   },
   "capabilities": {
     "required": [],
     "optional": []
   },
-  "deviations": []
+  "deviations": [],
+  "reach": {
+    "network": [],
+    "programs": [
+      "c++",
+      "g++",
+      "npm"
+    ],
+    "folders": [],
+    "ai": []
+  }
 }

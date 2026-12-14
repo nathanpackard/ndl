@@ -136,6 +136,7 @@ int main(int argc, char** argv)
 		"RingBufferImage each tick -- over the same viewport-driven WebSocket protocol\n"
 		"live_video_stream uses. See this file's own top comment for the full design.");
 	cli.addOption("port", "<port>", "TCP port to listen on", "8902");
+	cli.addOption("host", "<address>", "address to listen on (0.0.0.0 to let your network connect)", "127.0.0.1");
 	cli.parse(argc, argv);
 
 	int port = cli.getInt("port");
@@ -150,7 +151,7 @@ int main(int argc, char** argv)
 	registry.registerOp("volume", [](const RingBufferImage<uint8_t, 4>& src, const JsonValue& p) { return renderVolume(src, p); });
 	registry.registerOp("slice", [](const RingBufferImage<uint8_t, 4>& src, const JsonValue& p) { return renderSlice(src, p); });
 
-	LiveStreamServer<RingBufferImage<uint8_t, 4>> liveServer("bouncing_donut", volume, std::move(registry), RING_AXIS, "volume", port, NDL_REPO_ROOT_DIR);
+	LiveStreamServer<RingBufferImage<uint8_t, 4>> liveServer("bouncing_donut", volume, std::move(registry), RING_AXIS, "volume", port, NDL_REPO_ROOT_DIR, cli.get("host"));
 	std::cout << "bouncing_donut: open " << liveServer.url("/apps/bouncing_donut/bouncing_donut.html") << std::endl;
 
 	std::thread selfTestWatchdog = apps::selfTestWatchdog("NDL_BOUNCING_DONUT_SELFTEST", running);

@@ -198,8 +198,10 @@ namespace ndl
 			///                   being closed -- see performHandshake()'s own comment. Empty (the default)
 			///                   disables this entirely: a plain GET just gets the connection closed, the
 			///                   original WS-only behavior.
+			/// @param host Optional. The address to listen on. The default, this computer only, keeps the live view and
+			///             the served files away from the rest of the network; "0.0.0.0" opens them to it.
 			/// @throws std::runtime_error if the listening socket can't be created/bound/listened on.
-			explicit WebSocketServer(int port, MessageHandler onMessage, ConnectHandler onConnect = nullptr, DisconnectHandler onDisconnect = nullptr, std::string staticRoot = "") :
+			explicit WebSocketServer(int port, MessageHandler onMessage, ConnectHandler onConnect = nullptr, DisconnectHandler onDisconnect = nullptr, std::string staticRoot = "", const std::string& host = "127.0.0.1") :
 				onMessage_(std::move(onMessage)), onConnect_(std::move(onConnect)), onDisconnect_(std::move(onDisconnect)), staticRoot_(std::move(staticRoot))
 			{
 				listenFd_ = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -209,7 +211,11 @@ namespace ndl
 
 				sockaddr_in addr{};
 				addr.sin_family = AF_INET;
-				addr.sin_addr.s_addr = INADDR_ANY;
+				if (::inet_pton(AF_INET, host.c_str(), &addr.sin_addr) != 1)
+				{
+					::close(listenFd_);
+					throw std::runtime_error("WebSocketServer: \"" + host + "\" isn't an IPv4 address");
+				}
 				addr.sin_port = htons((uint16_t)port);
 				if (::bind(listenFd_, (sockaddr*)&addr, sizeof(addr)) != 0)
 				{
@@ -339,7 +345,7 @@ namespace ndl
 
 				std::string body;
 				int status; std::string statusText, contentType = "text/plain";
-				if (path.find("..") != std::string::npos)
+				if (path.find("..") != std::string::npos || path.find("/.") != std::string::npos) // nor hidden files (.git)
 				{
 					status = 403; statusText = "Forbidden"; body = "403 Forbidden";
 				}

@@ -73,6 +73,7 @@ int main(int argc, char** argv)
 		"what the server actually renders. See this file's own top comment for the full design.");
 	cli.addOption("video", "<path>", "video file to stream", std::string(NDL_TEST_DATA_DIR) + "/waves.mp4");
 	cli.addOption("port", "<port>", "TCP port to listen on", "8901");
+	cli.addOption("host", "<address>", "address to listen on (0.0.0.0 to let your network connect)", "127.0.0.1");
 	cli.parse(argc, argv);
 
 	std::string path = cli.get("video");
@@ -111,7 +112,7 @@ int main(int argc, char** argv)
 	registry.registerOp("slice", [](const RingBufferImage<uint8_t, 4>& src, const JsonValue& p) { return renderSlice(src, p); });
 	registry.registerOp("volume", [](const RingBufferImage<uint8_t, 4>& src, const JsonValue& p) { return renderVolume(src, p); });
 
-	LiveStreamServer<RingBufferImage<uint8_t, 4>> liveServer("live_video_stream", ring, std::move(registry), RING_AXIS, "slice", port, NDL_REPO_ROOT_DIR);
+	LiveStreamServer<RingBufferImage<uint8_t, 4>> liveServer("live_video_stream", ring, std::move(registry), RING_AXIS, "slice", port, NDL_REPO_ROOT_DIR, cli.get("host"));
 	std::cout << "live_video_stream: open " << liveServer.url("/apps/live_video_stream/live_video_stream.html") << std::endl;
 
 	std::thread selfTestWatchdog = apps::selfTestWatchdog("NDL_LIVE_VIDEO_STREAM_SELFTEST", running);

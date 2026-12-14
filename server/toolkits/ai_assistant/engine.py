@@ -29,7 +29,8 @@ from types import SimpleNamespace
 from typing import Callable, Optional
 
 from . import loop, models, ollama, team
-from .policy import EDIT_TOOLS, Allow, Ask, Deny, Hold, diff_html_to_text
+from ..app_server import limits
+from .policy import EDIT_TOOLS, Allow, Ask, Deny, Hold, READ_TOOLS, diff_html_to_text
 
 try:
     from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, PermissionResultAllow,
@@ -65,6 +66,8 @@ Second option
 ```"""
 # what an app may leave out; what it leaves out isn't offered to the AI or shown to the person
 FEATURES = ("files", "team", "choices")
+# the answers to "Which kinds of AI may it use?", as model providers
+PROVIDERS_OF = {"on this computer": ("ollama",), "Claude login": ("claude",), "API keys": ("anthropic", "google", "openai")}
 QUEUE_LIST_THRESHOLD = 3       # more queued messages than this: suggest putting them on the backlog
 BACKGROUND_QUIET_SECONDS = 180  # after background agents finish, how long to wait for the follow-up
 RECORDED = ("text", "tool", "permission", "refused", "edited", "undo", "error", "limit", "note")
@@ -591,7 +594,8 @@ class Conversation:
 
     async def can_use_tool(self, name, inp, ctx):
         a = self.assistant
-        decision = await a.policy.decide(self, name, inp, ctx)
+        why = a.forbidden(name)
+        decision = Deny(why, {"type": "refused", "text": why}) if why else await a.policy.decide(self, name, inp, ctx)
         if isinstance(decision, Allow):
             if decision.event:
                 ev = {"id": uuid.uuid4().hex, **decision.event}
@@ -667,12 +671,35 @@ class Assistant:
             raise ValueError(f"There's no assistant feature called {', '.join(sorted(unknown))}.")
         self.features = frozenset(features)
         self.preferred, self.providers = tuple(preferred), tuple(providers)
+        self._hold_to_answers(limits.answers("ai-assistant"))
         self.provider_factory = provider_factory or models.provider
         self.usage_log = usage_log or (lambda: bugalug_home() / "usage.jsonl")
         self.limit = Limit(name)
         self.conversations = {}
         self.pending = {}   # approval id -> (conversation, future)
         self.edits = {}     # edit id -> what's needed to undo it (this run only)
+
+    def _hold_to_answers(self, chosen):
+        """The creator's answers narrow what the app's code asked for, never widen it."""
+        kinds = chosen.get("models")
+        if isinstance(kinds, list):
+            may = {p for kind in kinds for p in PROVIDERS_OF.get(kind, ())}
+            self.providers = tuple(p for p in self.providers if p in may)
+        self.file_access = chosen.get("files")
+        if self.file_access == "nothing":
+            self.features -= {"files"}
+        if chosen.get("team") is False:
+            self.features -= {"team"}
+        if chosen.get("logs") is False:
+            self.records.logs = None
+
+    def forbidden(self, tool):
+        """Why the creator's answers rule this tool out, or ""."""
+        if self.file_access == "nothing" and tool in (*READ_TOOLS, *EDIT_TOOLS, "Bash"):
+            return "This app's assistant doesn't look at or change files."
+        if self.file_access == "read" and tool in EDIT_TOOLS:
+            return "This app's assistant reads files but doesn't change them."
+        return ""
 
     def team(self):
         """The helpers and skills of the context, if the app uses them."""

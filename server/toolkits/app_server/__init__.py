@@ -25,6 +25,8 @@ What it decides for the app, so no app has to learn it the hard way:
     page. Name other hosts with create(hosts=...) or the APP_HOSTS environment variable.
   - A request's body is limited (create(max_body=...), 100 MB unless said otherwise).
   - inside(folder, path) is how a path from a request becomes a file: never outside the folder.
+  - An app that declares its "reach" in bugalug.json is held to it (limits.py), and toolkits hold to the
+    creator's answers.
 """
 
 import argparse
@@ -39,7 +41,9 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-VERSION = "1.1.0"
+from . import limits
+
+VERSION = "1.2.0"
 HERE = ("127.0.0.1", "localhost", "::1")  # the names this computer answers to
 HOSTS_ENV = "APP_HOSTS"
 MAX_BODY = 100 * 1024 * 1024
@@ -209,6 +213,7 @@ def serve(make_app, port, host="127.0.0.1", argv=None):
     ap.add_argument("--context", help="the user's data this app works on (or $BUGALUG_CONTEXT)")
     ap.add_argument("--no-browser", action="store_true", help="accepted for compatibility; never opens one")
     args = ap.parse_args(argv)
+    limits.start(Path(__file__).resolve().parents[3])  # the app's folder: server/toolkits/app_server/ is inside it
     app = make_app(context_from(args.context))
     print(f"{app.title} → http://{args.host}:{args.port}/", flush=True)
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning")

@@ -1,13 +1,17 @@
 """app-server toolkit: contract tests. They run in every app that uses the toolkit (vendored to
 tests/toolkits/app-server/), against the app's own copy (server/toolkits/app_server/)."""
+import json
 import os
+import socket
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from server.toolkits.app_server import CONTEXT_ENV, Outside, context_from, create, inside
+from server.toolkits.app_server import CONTEXT_ENV, Outside, context_from, create, inside, limits
 
 
 class AppServer(unittest.TestCase):
@@ -77,6 +81,46 @@ class AppServer(unittest.TestCase):
         spec = self.client.get("/openapi.json").json()
         self.assertIn("/api/health", spec["paths"])
         self.assertNotIn("/{path}", spec["paths"])  # the page isn't part of the API
+
+
+class Reach(unittest.TestCase):
+    """An app that declares what it may reach is held to it."""
+
+    def start(self, manifest):
+        folder = Path(tempfile.mkdtemp())
+        (folder / "bugalug.json").write_text(json.dumps(manifest))
+        limits.start(folder)
+        self.addCleanup(limits.stop)
+
+    def test_other_programs_and_addresses_are_refused(self):
+        self.start({"reach": {"network": ["*.example.org"]},
+                    "toolkits": {"x": {"reach": {"programs": ["git"]}}}})
+        subprocess.run(["git", "--version"], capture_output=True, check=True)  # a toolkit's need
+        subprocess.run([sys.executable, "-c", "pass"], check=True)             # the app's own Python
+        with self.assertRaises(PermissionError):
+            subprocess.run(["uname"], capture_output=True)
+        with self.assertRaises(PermissionError):
+            subprocess.run("echo hi", shell=True, capture_output=True)
+        with self.assertRaises(PermissionError):
+            os.system("true")
+        with self.assertRaises(PermissionError):
+            socket.getaddrinfo("example.com", 443)
+        with self.assertRaises(PermissionError):
+            with socket.socket() as s:
+                s.connect(("203.0.113.7", 80))  # (a documentation address: refused before anything is sent)
+        self.assertTrue(socket.getaddrinfo("127.0.0.1", 80))  # this computer is always reachable
+
+    def test_an_app_that_declares_nothing_is_not_held(self):
+        self.start({"toolkits": {"x": {"answers": {"a": 1}}}})
+        subprocess.run(["uname"], capture_output=True, check=True)
+        self.assertEqual((limits.answers("x"), limits.answers("y")), ({"a": 1}, {}))
+        limits.stop()
+        self.assertEqual(limits.answers("x"), {})
+
+    def test_names_that_are_listed(self):
+        self.assertTrue(limits._listed("api.example.org", {"*.example.org"}))
+        self.assertFalse(limits._listed("badexample.org", {"*.example.org"}))
+        self.assertTrue(limits._listed("anything.net", {"any"}))
 
 
 class Security(unittest.TestCase):

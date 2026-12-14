@@ -97,14 +97,15 @@ namespace ndl
 		/// @param ringAxis    Which axis of `source` is the ring/time axis -- injected as `fixed[ringAxis]` (viewer/viewport.h's own "fixed" convention) on every tick(), so a client never needs to (and never could, for a live source) request a specific historical index.
 		/// @param defaultOp   The op a createViewport message uses if it doesn't specify one.
 		/// @param port        TCP port to listen on.
+		/// @param host        The address to listen on; this computer only unless "0.0.0.0" (the whole network) is asked for.
 		/// @param staticRoot  Passed straight to WebSocketServer's own staticRoot (net/websocket_server.h) -- serves this app's own HTML page (and web/ndlviewer.js) over the same port, empty disables it.
-		LiveStreamServer(std::string programName, SourceT& source, RendererRegistry<SourceT> registry, int ringAxis, std::string defaultOp, int port, std::string staticRoot) :
+		LiveStreamServer(std::string programName, SourceT& source, RendererRegistry<SourceT> registry, int ringAxis, std::string defaultOp, int port, std::string staticRoot, const std::string& host = "127.0.0.1") :
 			programName_(std::move(programName)), source_(source), registry_(std::move(registry)), ringAxis_(ringAxis), defaultOp_(std::move(defaultOp)), port_(port),
 			server_(port,
 				[this](net::WebSocketServer::ClientId c, const std::string& text) { onMessage(c, text); },
 				[this](net::WebSocketServer::ClientId c) { onConnect(c); },
 				[this](net::WebSocketServer::ClientId c) { onDisconnect(c); },
-				std::move(staticRoot))
+				std::move(staticRoot), host)
 		{
 			// server_ is declared LAST (see this class's own member-order
 			// comment below) specifically so every other member above is
