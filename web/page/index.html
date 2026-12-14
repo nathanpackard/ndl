@@ -13,8 +13,10 @@
 <body>
   <h1>ndl</h1>
   <p>A sample 3D volume, shown with ndl's viewer. Click or drag in a slice to move through it.</p>
+  <p>This is the plain page: the assistant appears once the full page can be built, which needs Node.js (npm).</p>
   <div id="viewer"></div>
   <script src="/api/ndlviewer.js"></script>
-  <script src="/sample.js"></script>
+  <script src="/api/sample.js"></script>
+  <script>NDLViewer.create(document.getElementById('viewer'), ndlSample());</script>
 </body>
 </html>

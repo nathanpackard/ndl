@@ -218,3 +218,8 @@ FakesAssemblies/
 *.opt
 # the web app's page is source, not generated output (see *.html above)
 !web/page/*.html
+!web/index.html
+__pycache__/
+# installed and built, not source
+web/node_modules/
+web/dist/

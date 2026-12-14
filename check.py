@@ -1,4 +1,4 @@
-"""Run the web app's tests: python check.py
+"""Build the web page and run the web app's tests: python check.py
 
 A fresh copy of the app (the one tested before publishing) has no packages installed. If this Python
 lacks any, they're installed from requirements.txt into the copy's own .venv first."""
@@ -9,8 +9,10 @@ import sys
 import venv
 from pathlib import Path
 
+import webbuild
+
 ROOT = Path(__file__).resolve().parent
-NEEDED = ("fastapi", "httpx2", "uvicorn")
+NEEDED = ("fastapi", "httpx2", "uvicorn", "claude_agent_sdk")
 TESTS = ["-m", "unittest", "discover", "-s", "tests", "-t", "."]
 
 
@@ -26,4 +28,6 @@ def python_with_packages():
 
 
 if __name__ == "__main__":
+    if not webbuild.build():
+        print("npm isn't installed: the web page wasn't built or checked.")
     sys.exit(subprocess.run([python_with_packages(), *TESTS], cwd=ROOT).returncode)

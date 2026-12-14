@@ -1,9 +1,13 @@
-"""The ndl web app serves its page, its sample and ndl's viewer."""
+"""The ndl web app serves its page, its sample, ndl's viewer and the assistant."""
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
 from server.app import make_app
+from server.assistant import editable, make_assistant
 
 
 class App(unittest.TestCase):
@@ -13,13 +17,44 @@ class App(unittest.TestCase):
     def test_the_page_and_its_scripts_are_served(self):
         page = self.client.get("/")
         self.assertEqual(page.status_code, 200)
-        for script in ("/api/ndlviewer.js", "/sample.js"):
+        for script in ("/api/ndlviewer.js", "/api/sample.js"):
             self.assertIn(script, page.text)
         self.assertIn("NDLViewer", self.client.get("/api/ndlviewer.js").text)
-        self.assertIn("NDLViewer.create", self.client.get("/sample.js").text)
+        self.assertIn("window.ndlSample", self.client.get("/api/sample.js").text)
 
     def test_health(self):
         self.assertEqual(self.client.get("/api/health").json()["app"], "ndl")
+
+    def test_the_assistant_answers(self):
+        reply = self.client.get("/api/assistant")
+        self.assertEqual(reply.status_code, 200)
+        self.assertEqual(reply.json()["name"], "Assistant")
+
+
+class Packages(unittest.TestCase):
+    def test_web_packages_are_exact_versions(self):
+        package = json.loads((Path(__file__).parents[1] / "web" / "package.json").read_text())
+        for name, version in {**package["dependencies"], **package["devDependencies"]}.items():
+            self.assertRegex(version, r"^\d+\.\d+\.\d+$", name)
+
+
+class AssistantLimits(unittest.TestCase):
+    def test_hidden_files_are_never_edited(self):
+        self.assertTrue(editable("notes/today.md"))
+        for rel in (".claude/settings.json", ".git/config", "a/.assistant/conversations/x.json"):
+            self.assertFalse(editable(rel))
+
+    def test_edits_only_in_an_open_folder(self):
+        self.assertFalse(make_assistant(None).policy.editable("notes.md", "chat"))
+        folder = Path(tempfile.mkdtemp())
+        assistant = make_assistant(folder)
+        self.assertTrue(assistant.policy.editable("notes.md", "chat"))
+        self.assertEqual(assistant.workdir(), folder)
+
+    def test_no_web_access(self):
+        allowed = make_assistant(None).policy.allowed_tools
+        self.assertNotIn("WebSearch", allowed)
+        self.assertNotIn("WebFetch", allowed)
 
 
 if __name__ == "__main__":

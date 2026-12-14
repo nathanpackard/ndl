@@ -40,14 +40,14 @@ For local dev/test iteration with every `assert()` in the codebase active (e.g. 
 
 ## Web App
 
-A small web app that shows a sample volume in ndl's viewer. It answers only this computer.
+A small web app that shows a sample volume in ndl's viewer, with an assistant beside it. It answers only this computer. The full page is built with npm when you start it; without npm a plain page with no assistant is shown.
 
 ```
 pip install -r requirements.txt
 python -m server --port 8801
 ```
 
-Its server is in `server/`, its page in `web/page/`, and its tests run with `python check.py`, which first installs any missing packages into `.venv` (they don't build or test the C++ library).
+Its server is in `server/`, its page in `web/src/` (plain fallback: `web/page/`), and its tests run with `python check.py`, which first installs any missing packages into `.venv` (they don't build or test the C++ library).
 
 ## Generating Documentation
 

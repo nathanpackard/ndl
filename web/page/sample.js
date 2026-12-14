@@ -1,6 +1,6 @@
 // A sample volume made in the browser, in the viewer's NDLV format (version 1, 8-bit): a soft-edged
 // ball with a smaller bright ball off-centre, so the three slice directions look different.
-(function () {
+window.ndlSample = function () {
 	'use strict';
 
 	var size = [96, 80, 64];
@@ -28,5 +28,5 @@
 		}
 	}
 
-	NDLViewer.create(document.getElementById('viewer'), buffer);
-})();
+	return buffer;
+};

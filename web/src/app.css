@@ -1,0 +1,15 @@
+:root {
+  --ai-fg: var(--ink);
+  --ai-line: var(--line);
+  --ai-accent: var(--accent);
+  --ai-card: var(--surface);
+}
+
+/* the viewer draws its labels for a light background */
+.viewer {
+  overflow: auto;
+  padding: 1em;
+  background: #fff;
+  color: #222;
+  color-scheme: light;
+}
