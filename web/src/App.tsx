@@ -31,9 +31,15 @@ export function App() {
     const about = await api.GET("/api/volume");
     const data = await api.GET("/api/volume/data", { parseAs: "arrayBuffer" });
     if (!about.data || !data.data || !box.current) return setError("The volume couldn't be loaded.");
+    setInfo(about.data); // first: what can be done mustn't depend on the picture being drawn
     viewer.current?.destroy();
-    viewer.current = NDLViewer.create(box.current, data.data as unknown as ArrayBuffer);
-    setInfo(about.data);
+    viewer.current = null;
+    box.current.replaceChildren();
+    try {
+      viewer.current = NDLViewer.create(box.current, data.data as unknown as ArrayBuffer);
+    } catch (e) {
+      setError(`The viewer couldn't draw this: ${(e as Error).message}`);
+    }
   }, []);
 
   useEffect(() => {

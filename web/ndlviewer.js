@@ -2366,6 +2366,7 @@
 		var volumePanel = null, volAxes = colorAxis >= 0 ? displayAxes.slice(0, 3) : [0, 1, 2];
 		var volumeInGrid = displayAxes.length >= 3;
 		if (colorAxis >= 0 ? volumeInGrid : volume.dim >= 3) volumePanel = new VolumePanel(volumeInGrid ? perAxisPx[displayAxes[1]] : maxPanelPx, palette, colorAxis >= 0);
+		if (volumePanel && !volumePanel.wrap) volumePanel = null; // no WebGL2 here: the slices still work (a constructor can't return null)
 		if (volumePanel) {
 			var axisSelects = [];
 
