@@ -1,0 +1,131 @@
+// ai-assistant toolkit, web side: the panel's contract, with a pretend server (and a pretend event stream).
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fakeServer } from "../app-server/testing";
+import { AssistantPanel } from "./AssistantPanel";
+
+const overview = (limit: Record<string, unknown> = { state: "ok", message: "", resets_at: null, kind: null, utilization: null }) => ({
+  available: true, name: "Chef", modes: { chat: "Conversation" }, models: [], model: "", team: false, limit, conversations: [],
+});
+const sse = (...events: object[]) => ({ type: "text/event-stream", text: events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("") });
+const permission = { type: "permission", id: "r1", tool: "Edit", file: "notes/a.md", place: "your notes", where: "line 3",
+                     diff: "The <del>cold</del><ins>warm</ins> day." };
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+});
+
+describe("AssistantPanel", () => {
+  it("sends, follows the reply, and asks before an edit", async () => {
+    const server = fakeServer({
+      "GET /api/assistant": () => overview(),
+      "POST /api/assistant/conversations": () => ({ id: "c1" }),
+      "POST /api/assistant/conversations/{cid}/send": () => ({ state: "started", queue: [] }),
+      "GET /api/assistant/conversations/{cid}/stream": () => sse({ type: "start", turn: 0 }, { type: "text", text: "Warming it up." }, permission),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c1", title: "", mode: "chat", busy: true, queue: [],
+        turns: [{ time: 1, text: "Make it warmer", cost: 0, events: [{ type: "text", text: "Warming it up." }, permission] }] }),
+      "POST /api/assistant/approvals/{rid}": () => ({ ok: true, message: "" }),
+    });
+    const onConversation = vi.fn();
+    render(<AssistantPanel onConversation={onConversation} />);
+    await userEvent.type(await screen.findByLabelText("Message to Chef"), "Make it warmer");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Warming it up.")).toBeTruthy();
+    expect(onConversation).toHaveBeenCalledWith("c1");
+    expect(screen.getByText(/Change your notes/)).toBeTruthy();
+    expect(screen.getByText("warm").tagName).toBe("INS");
+    await userEvent.type(screen.getByLabelText("Note (optional)"), "nice");
+    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    expect(server.calls("POST /api/assistant/approvals/{rid}")[0]).toMatchObject({ params: { rid: "r1" }, body: { allow: true, note: "nice" } });
+    expect(server.unknown).toEqual([]);
+  });
+
+  it("queues what's sent while it works, and the person can edit or cancel it", async () => {
+    let queue = [{ id: "q1", text: "also fix the title", time: 1, editing: false }];
+    const server = fakeServer({
+      "GET /api/assistant": () => overview(),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c2", title: "t", mode: "chat", busy: true, queue,
+        turns: [{ time: 1, text: "first", cost: 0, events: [] }] }),
+      "GET /api/assistant/conversations/{cid}/stream": () => new Promise(() => {}), // still working
+      "POST /api/assistant/conversations/{cid}/send": ({ body }) => {
+        queue = [...queue, { id: "q2", text: body.text, time: 2, editing: false }];
+        return { state: "queued", queue };
+      },
+      "GET /api/assistant/conversations/{cid}/queue": () => queue,
+      "PATCH /api/assistant/conversations/{cid}/queue/{qid}": ({ params, body }) => {
+        queue = queue.map((q) => (q.id === params.qid ? { ...q, ...body } : q));
+        return queue.find((q) => q.id === params.qid);
+      },
+      "DELETE /api/assistant/conversations/{cid}/queue/{qid}": ({ params }) => {
+        queue = queue.filter((q) => q.id !== params.qid);
+        return { ok: true, message: "" };
+      },
+    });
+    render(<AssistantPanel conversation="c2" />);
+    expect(await screen.findByText("also fix the title")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    await userEvent.type(screen.getByLabelText("Message to Chef"), "and the ending");
+    await userEvent.click(screen.getByRole("button", { name: "Queue" }));
+    expect(await screen.findByText("and the ending")).toBeTruthy();
+    await userEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
+    expect(server.calls("PATCH /api/assistant/conversations/{cid}/queue/{qid}")[0].body).toEqual({ editing: true }); // holds the queue
+    const box = screen.getByLabelText("Edit queued message");
+    await userEvent.clear(box);
+    await userEvent.type(box, "fix the title too");
+    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(server.calls("PATCH /api/assistant/conversations/{cid}/queue/{qid}")[1].body).toEqual({ text: "fix the title too", editing: false });
+    await userEvent.click(screen.getAllByRole("button", { name: "Cancel" })[1]);
+    await waitFor(() => expect(screen.queryByText("and the ending")).toBeNull());
+  });
+
+  it("shows a decided edit with undo, and says plainly when the usage limit is reached", async () => {
+    const server = fakeServer({
+      "GET /api/assistant": () => overview({ state: "limited", message: "Chef's 5-hour limit is reached.", resets_at: null, kind: "five_hour", utilization: 1 }),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c3", title: "t", mode: "chat", busy: false, queue: [],
+        turns: [{ time: 1, text: "warmer", cost: 0, events: [{ ...permission, verdict: "approved", note: "", undoable: true }] }] }),
+      "POST /api/assistant/edits/{rid}/undo": () => ({ ok: true, message: "Undone." }),
+    });
+    render(<AssistantPanel conversation="c3" />);
+    expect(await screen.findByText(/5-hour limit is reached/)).toBeTruthy();
+    expect(await screen.findByText("Approved")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(server.calls("POST /api/assistant/edits/{rid}/undo")[0].params).toEqual({ rid: "r1" });
+  });
+
+  it("offers the person's models, tells what they're looking at, and does a suggestion only when applied", async () => {
+    const answer = 'I can redraw it.\n```action\n{"do": "redraw", "shot": 2}\n```\n```choices\nMake it darker (recommended)\nLeave it\n```';
+    const events = [{ type: "text", text: answer }];
+    const server = fakeServer({
+      "GET /api/assistant": () => ({ ...overview(), model: "ollama:qwen", models: [
+        { id: "claude:sonnet", label: "Sonnet (your Claude login)", provider: "claude", sends_to: "Anthropic" },
+        { id: "ollama:qwen", label: "qwen", provider: "ollama", sends_to: "" }] }),
+      "POST /api/assistant/conversations": () => ({ id: "c4" }),
+      "POST /api/assistant/conversations/{cid}/send": () => ({ state: "started", queue: [] }),
+      "GET /api/assistant/conversations/{cid}/stream": () => sse({ type: "start", turn: 0 }, ...events, { type: "done", cost: 0, error: false, queued: 0 }),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c4", title: "", mode: "chat", busy: false, queue: [],
+        turns: [{ time: 1, text: "Shot 2 is dull", cost: 0, events }] }),
+    });
+    const run = vi.fn();
+    const redraw = { name: "redraw", description: "Draw a shot again.", fields: { shot: "number" }, describe: () => "Redraw shot 2", run };
+    render(<AssistantPanel contextId="kite" context={() => "The storyboard: a kite."} actions={[redraw]} />);
+    const model = await screen.findByLabelText("Model");
+    expect((model as HTMLSelectElement).value).toBe("ollama:qwen");
+    await userEvent.selectOptions(model, "claude:sonnet");
+    expect(screen.getByText(/sent to Anthropic/)).toBeTruthy();
+    await userEvent.type(screen.getByLabelText("Message to Chef"), "Shot 2 is dull");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("I can redraw it.")).toBeTruthy();
+    const sent = server.calls("POST /api/assistant/conversations/{cid}/send")[0].body;
+    expect(sent.model).toBe("claude:sonnet");
+    expect(sent.context).toContain("The storyboard: a kite.");
+    expect(sent.context).toContain("redraw: Draw a shot again.");
+    expect(run).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Team" })).toBeNull(); // no helpers: no sign of them
+    await userEvent.click(await screen.findByRole("button", { name: "Apply" }));
+    expect(run).toHaveBeenCalledWith({ shot: 2 });
+    expect(await screen.findByText("Applied")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Make it darker (recommended)" })).toBeTruthy();
+  });
+});

@@ -1,0 +1,71 @@
+/* app-shell toolkit: the common look. Everything is in the "shell" layer, so anything the app writes outside a layer
+   wins, whatever the order or how specific: to change the look, set the variables (or restyle a class) in the app's
+   own stylesheet. */
+@layer shell {
+  :root {
+    color-scheme: light dark;
+    --bg: #faf7f2; --surface: #ffffff; --ink: #2a2622; --muted: #7a7168; --line: #e6dfd4;
+    --accent: #8a5a2b; --accent-ink: #fff; --hl-block: #fbf1dc; --bad: #8c2f22; --good: #3f7d3a;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+    --sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1b1916; --surface: #24211d; --ink: #e9e3da; --muted: #9b9184; --line: #38332d;
+      --accent: #d39a5c; --accent-ink: #1b1916; --hl-block: #2b261f; --bad: #f0b0a6; --good: #9ccc95;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.45 var(--sans); }
+  h1, h2 { font-family: var(--serif); font-weight: normal; margin: 1.2rem 0 .6rem; }
+  a { color: var(--accent); }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  input, select, textarea { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; max-width: 100%; }
+  select option, select optgroup { background: var(--surface); color: var(--ink); }
+  [hidden] { display: none !important; }
+
+  .btn { border: 1px solid var(--line); background: var(--surface); border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+  .btn:hover:enabled { border-color: var(--accent); }
+  .btn.accent { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .link { border: 0; background: none; color: var(--accent); cursor: pointer; text-decoration: underline; padding: 0; }
+  .row { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; }
+  .muted, small { color: var(--muted); }
+  .error { color: var(--bad); }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: .8rem; margin: 0; }
+  .card img, .card video { width: 100%; border-radius: 4px; }
+
+  /* the top bar and the page under it */
+  .shell-bar { display: flex; align-items: center; gap: 12px; min-height: 47px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+  .shell-brand { font: 1.2rem var(--serif); }
+  .shell-back { text-decoration: none; white-space: nowrap; font-size: .95rem; }
+  .shell-back:hover { text-decoration: underline; }
+  .shell-title { font-size: 1.15rem; margin: 0; }
+  .shell-actions { display: flex; gap: 8px; margin-left: auto; align-items: center; }
+  .shell-error { margin: .6rem 1rem; color: var(--bad); }
+  .shell-main { max-width: 1200px; margin: 0 auto; padding: 0 1rem 4rem; }
+  .shell-main.wide { max-width: 1600px; }
+
+  /* the page beside its panels: a panel is the height of the window, so what's inside it scrolls on its own */
+  .shell-docked { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1rem; align-items: start; }
+  .shell-side { position: sticky; top: .5rem; margin-top: .5rem; height: calc(100vh - 4.5rem); }
+  @media (max-width: 800px) { .shell-docked { grid-template-columns: 1fr; } .shell-side { position: static; height: auto; } }
+
+  .shell-dock { display: flex; align-items: stretch; height: 100%; min-height: 0; }
+  .shell-panel { width: min(380px, 80vw); min-width: 0; overflow-y: auto; padding: 10px 12px; border-left: 1px solid var(--line); }
+  .shell-rail { display: flex; flex-direction: column; gap: 6px; padding: 8px 6px; border-left: 1px solid var(--line); }
+  .shell-rail button { position: relative; width: 38px; height: 38px; font-size: 18px; border: 1px solid transparent; border-radius: 8px; background: transparent; cursor: pointer; }
+  .shell-rail button[aria-pressed="true"] { border-color: var(--accent); background: var(--hl-block); }
+  .shell-badge { position: absolute; top: -4px; right: -4px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-size: 11px; line-height: 16px; }
+
+  /* the home page: everything the person is working on */
+  .shell-home-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 20px 0 12px; }
+  .shell-home-head h1 { font-size: 2rem; margin: 0 8px 0 0; }
+  .shell-home-search { width: 100%; max-width: 420px; padding: 7px 10px; border-radius: 8px; margin-bottom: 16px; }
+  .shell-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1rem; align-items: start; }
+  a.shell-card { color: var(--ink); text-decoration: none; border-radius: 12px; padding: 16px; }
+  a.shell-card:hover { border-color: var(--accent); }
+  a.shell-card h2 { margin: .5rem 0 .2rem; }
+  a.shell-card p { margin: .2rem 0; }
+  .shell-nopicture { display: grid; place-items: center; aspect-ratio: 3 / 2; background: var(--hl-block); color: var(--muted); border-radius: 4px; font-size: .85rem; }
+}

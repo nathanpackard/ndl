@@ -1,0 +1,9 @@
+// app-shell (Bugalug toolkit): the common look and layout.
+//
+//   import "@toolkits/app-shell/theme.css";   // first, then the app's own styles
+//   import { AppShell, Home, Dock } from "@toolkits/app-shell";
+
+export { AppShell, type ShellProps } from "./AppShell";
+export { Dock, type Pane } from "./Dock";
+export { Docked } from "./Docked";
+export { Home, type HomeItem, type HomeProps } from "./Home";

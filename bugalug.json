@@ -29,6 +29,35 @@
         "httpx2",
         "uvicorn"
       ]
+    },
+    "app-shell": {
+      "version": "1.0.0",
+      "scope": "builtin",
+      "hash": "6587282aee006131",
+      "answers": {},
+      "python": []
+    },
+    "ai-assistant": {
+      "version": "2.1.0",
+      "scope": "builtin",
+      "hash": "5e1102a8b89a8ec9",
+      "answers": {
+        "name": "Assistant",
+        "models": [
+          "on this computer",
+          "Claude login",
+          "API keys"
+        ],
+        "start": "online",
+        "files": "read and propose edits",
+        "team": true,
+        "choices": true,
+        "dock": true,
+        "logs": false
+      },
+      "python": [
+        "claude-agent-sdk"
+      ]
     }
   },
   "capabilities": {

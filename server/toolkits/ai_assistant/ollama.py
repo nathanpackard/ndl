@@ -1,0 +1,204 @@
+"""Coding models on the computer Bugalug runs on (Ollama): free, private, no account.
+
+They run in the agent loop beside this file (loop.py; Bugalug's bugalug/agent.py loads it) like any other provider, so they have the same tools,
+the same instructions and the same gate, and every change is checked and undoable as usual. Standard library only;
+Ollama is optional.
+"""
+import asyncio
+import contextlib
+import json
+import os
+import re
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+from . import loop as agent
+
+try:
+    import fcntl
+except ImportError:  # no shared queue for the graphics card where there's no flock
+    fcntl = None
+
+PROVIDER = "ollama"
+# How much a model holds at once. Ollama's own default is far too small for instructions, tools and files (it
+# silently drops the start); more needs more memory.
+CONTEXT = 65536
+# Best first, for when no model has been chosen. Small models make poor coders.
+PREFERRED = ("qwen4", "qwen3.8", "gemma4", "gpt-oss")
+
+
+def server():
+    return os.environ.get("BUGALUG_OLLAMA") or "http://127.0.0.1:11434"
+
+
+def call(path, body=None, timeout=5):
+    request = urllib.request.Request(server() + path, None if body is None else json.dumps(body).encode(),
+                                     {"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=timeout) as r:
+        return json.load(r)
+
+
+_listed = {"at": 0.0, "from": None, "models": []}
+_tools = {}  # name → can it call tools (a coding assistant is nothing without them)
+
+
+def installed():
+    """The models here that can use tools, the likeliest coders first. [] when Ollama isn't running."""
+    if _listed["from"] == server() and time.time() - _listed["at"] < 15:
+        return _listed["models"]
+    try:
+        names = [m["name"] for m in call("/api/tags", timeout=2)["models"]]
+    except (OSError, ValueError, KeyError):
+        names = []
+    models = []
+    for name in names:
+        if name.endswith("cloud"):
+            continue  # runs on Ollama's servers, not here
+        if "/" in name and name.split("/", 1)[1] in names:
+            continue  # a program's own copy ("its-name/model") of a model that's listed already
+        if name not in _tools:
+            try:
+                _tools[name] = "tools" in call("/api/show", {"model": name}).get("capabilities", [])
+            except (OSError, ValueError):
+                continue
+        if _tools[name]:
+            models.append(name)
+    models.sort(key=lambda n: next((i for i, p in enumerate(PREFERRED) if n.startswith(p)), len(PREFERRED)))
+    _listed.update({"at": time.time(), "from": server(), "models": models})
+    return models
+
+
+def is_local(model):
+    return str(model or "").startswith(PROVIDER + ":") and len(str(model)) > len(PROVIDER) + 1
+
+
+def short(model):
+    """'ollama:qwen4:35b-a3b-q4_K_M' → 'qwen4 35b'"""
+    name = model.removeprefix(PROVIDER + ":").split("/")[-1]
+    return re.sub(r"-(a\d+b|it|q\d).*$", "", name).replace(":latest", "").replace(":", " ")
+
+
+def choices():
+    """For the model menu: id → (name, what it means)."""
+    return {f"{PROVIDER}:{m}": (f"{short(m)} (this computer)", "Free and private, on this computer; slower, and "
+                                "less able than the large online models") for m in installed()}
+
+
+class Ollama:
+    """A model served by Ollama, as a provider of Bugalug's agent loop (its own API, which lets the context size
+    be asked for)."""
+
+    def __init__(self, model, think=None):
+        self.model, self.think = model, think  # think: None leaves it to the model
+        self.on_text = None  # set to hear the answer as it's written
+
+    def body(self, system, messages, tools):
+        out, names = [{"role": "system", "content": system}], {}
+        for msg in messages:
+            content = msg.get("content", "")
+            if not isinstance(content, list):
+                out.append({"role": msg["role"], "content": content})
+            elif msg["role"] == "assistant":
+                calls = [b for b in content if b.get("type") == "tool_use"]
+                names.update({b["id"]: b["name"] for b in calls})
+                text = "\n".join(b["text"] for b in content if b.get("type") == "text" and b.get("text"))
+                out.append({"role": "assistant", "content": text, **({"tool_calls": [
+                    {"function": {"name": b["name"], "arguments": b.get("input") or {}}} for b in calls]} if calls else {})})
+            else:
+                for b in content:
+                    if b.get("type") == "tool_result":
+                        out.append({"role": "tool", "tool_name": names.get(b["tool_use_id"], ""),
+                                    "content": b.get("content") or ""})
+                    elif b.get("type") == "text":
+                        out.append({"role": "user", "content": b["text"]})
+        return {"model": self.model, "messages": out, "stream": False, "options": {"num_ctx": CONTEXT},
+                **({} if self.think is None else {"think": self.think}),
+                **({"tools": [{"type": "function", "function": {
+                    "name": t["name"], "description": t["description"], "parameters": t["input_schema"]}}
+                    for t in tools]} if tools else {})}
+
+    async def complete(self, system, messages, tools):
+        body = self.body(system, messages, tools)
+        url = f"{server()}/api/chat"
+        running = asyncio.get_running_loop()
+        if self.on_text:
+            stop = threading.Event()
+            try:
+                data = await running.run_in_executor(None, self._stream, url, body, running, stop)
+            finally:
+                stop.set()  # also when the turn is stopped: closing the connection stops the model
+        else:
+            data = await running.run_in_executor(
+                None, lambda: agent._post(url, body, {}, timeout=3600))  # a slow computer takes a long time
+        return self.reply(data)
+
+    def _stream(self, url, body, running, stop):
+        """The same answer, piece by piece: each piece of text goes to on_text, the whole comes back."""
+        request = urllib.request.Request(url, json.dumps({**body, "stream": True}).encode(),
+                                         {"Content-Type": "application/json"})
+        words, calls, last = [], [], {}
+        try:
+            with urllib.request.urlopen(request, timeout=3600) as answer:
+                for raw in answer:
+                    if stop.is_set():
+                        break
+                    last = json.loads(raw)
+                    if last.get("error"):
+                        raise agent.ProviderError(last["error"])
+                    message = last.get("message") or {}
+                    calls += message.get("tool_calls") or []
+                    if message.get("content"):
+                        words.append(message["content"])
+                        running.call_soon_threadsafe(self.on_text, message["content"])
+        except OSError as e:
+            raise agent.ProviderError(f"The model couldn't answer: {e}") from None
+        return {**last, "message": {"content": "".join(words), "tool_calls": calls}}
+
+    @staticmethod
+    def reply(data):
+        msg = data.get("message")
+        if not msg:
+            raise agent.ProviderError(data.get("error") or "Ollama gave no answer.")
+        content = [{"type": "text", "text": msg["content"]}] if msg.get("content") else []
+        for i, call_ in enumerate(msg.get("tool_calls") or []):
+            f = call_.get("function") or {}
+            args = f.get("arguments")
+            content.append({"type": "tool_use", "id": call_.get("id") or f"local_{time.monotonic_ns()}_{i}",
+                            "name": f.get("name", ""), "input": args if isinstance(args, dict) else {}})
+        usage = {"input_tokens": data.get("prompt_eval_count", 0), "output_tokens": data.get("eval_count", 0)}
+        return agent.Reply(content, "tool_use" if msg.get("tool_calls") else "end_turn", usage)
+
+
+_card = {"holders": 0, "lock": None}
+_card_mutex = threading.Lock()
+
+
+@contextlib.contextmanager
+def turn(model):
+    """Hold the graphics card while a local model works, sharing the queue with other local AI programs that use
+    the same lock file. Bugalug's own turns share the hold. Does nothing for an online model."""
+    if not is_local(model) or fcntl is None:
+        yield
+        return
+    with _card_mutex:
+        if not _card["holders"]:
+            path = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "llm/gpu.lock"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            lock = path.open("w")
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                lock.close()
+                raise RuntimeError("This computer is busy with another AI job. Send your message again when it "
+                                   "finishes.") from None
+            _card["lock"] = lock
+        _card["holders"] += 1
+    try:
+        yield
+    finally:
+        with _card_mutex:
+            _card["holders"] -= 1
+            if not _card["holders"]:
+                _card.pop("lock").close()

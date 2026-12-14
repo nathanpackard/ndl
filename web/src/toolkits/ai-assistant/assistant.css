@@ -1,0 +1,47 @@
+/* ai-assistant toolkit. Uses the app's colors when it defines them (--bg, --fg, --muted, --accent, --line, --card). */
+/* To match the app, set --ai-fg, --ai-muted, --ai-line, --ai-accent and --ai-card (or use the names below). */
+.ai-panel { --ai-fg: var(--fg, var(--ink, #22201c)); --ai-muted: var(--muted, #6d675d); --ai-line: var(--line, #ddd6c8);
+  --ai-accent: var(--accent, #8a5a2b); --ai-card: var(--card, var(--surface, rgba(127, 127, 127, 0.06)));
+  color: var(--ai-fg); font: 15px/1.5 system-ui, sans-serif; display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0; }
+.ai-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ai-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ai-muted { color: var(--ai-muted); }
+.ai-banner { margin: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--ai-line); background: var(--ai-card); }
+.ai-limited, .ai-auth { border-color: #b3261e; }
+.ai-warning { border-color: #c77700; }
+.ai-transcript { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-right: 4px; }
+.ai-turn { display: flex; flex-direction: column; gap: 6px; }
+.ai-you { align-self: flex-end; max-width: 85%; white-space: pre-wrap; background: var(--ai-card); border: 1px solid var(--ai-line); border-radius: 12px 12px 2px 12px; padding: 6px 10px; }
+.ai-text { white-space: pre-wrap; }
+.ai-tool { color: var(--ai-muted); font-size: 0.85em; }
+.ai-sub { padding-left: 14px; }
+.ai-refused { color: #a14a00; font-size: 0.9em; }
+.ai-error { color: #b3261e; }
+.ai-working { font-style: italic; }
+.ai-card { border: 1px solid var(--ai-line); border-radius: 10px; padding: 8px 10px; background: var(--ai-card); display: flex; flex-direction: column; gap: 6px; }
+.ai-waiting { border-color: var(--ai-accent); box-shadow: 0 0 0 1px var(--ai-accent); }
+.ai-diff { white-space: pre-wrap; font-size: 0.95em; max-height: 280px; overflow-y: auto; }
+.ai-diff del { background: rgba(179, 38, 30, 0.14); color: #b3261e; }
+.ai-diff ins { background: rgba(46, 125, 50, 0.14); color: #2e7d32; text-decoration: none; }
+.ai-diff .gap { color: var(--ai-muted); }
+.ai-queue { border: 1px dashed var(--ai-line); border-radius: 8px; padding: 6px 10px; font-size: 0.92em; }
+.ai-queue ol { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.ai-q { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; }
+.ai-q-text { white-space: pre-wrap; }
+.ai-composer { display: flex; gap: 6px; align-items: flex-end; flex-wrap: wrap; }
+.ai-composer textarea { flex: 1 1 0; min-width: 0; }
+.ai-panel textarea, .ai-panel input { font: inherit; color: inherit; background: transparent; border: 1px solid var(--ai-line); border-radius: 6px; padding: 6px 8px; }
+.ai-panel button { font: inherit; border: 1px solid var(--ai-line); border-radius: 6px; padding: 4px 10px; background: transparent; color: inherit; cursor: pointer; }
+.ai-panel button:disabled { opacity: 0.5; cursor: default; }
+.ai-panel .ai-primary { background: var(--ai-accent); border-color: var(--ai-accent); color: #fff; }
+.ai-panel .ai-stop { border-color: #b3261e; color: #b3261e; }
+.ai-panel .ai-link { border: 0; padding: 2px; color: var(--ai-muted); text-decoration: underline; }
+.ai-head select { font: inherit; max-width: 100%; color: var(--ai-fg); background: var(--surface, var(--card, var(--bg, Canvas))); border: 1px solid var(--ai-line); border-radius: 6px; padding: 2px 4px; }
+/* the menu's own colors must be the app's too: a browser's white menu under light text can't be read */
+.ai-head select option, .ai-head select optgroup { background: var(--surface, var(--card, var(--bg, Canvas))); color: var(--ai-fg); }
+.ai-head { flex-wrap: wrap; }
+.ai-small { margin: 0; font-size: 0.8em; }
+.ai-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.ai-team h4 { margin: 8px 0 2px; }
+.ai-team ul { margin: 0; padding-left: 18px; }
+.ai-team { overflow-y: auto; }
