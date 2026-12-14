@@ -12,7 +12,7 @@ from pathlib import Path
 import webbuild
 
 ROOT = Path(__file__).resolve().parent
-NEEDED = ("fastapi", "httpx2", "uvicorn", "claude_agent_sdk")
+NEEDED = ("fastapi", "httpx2", "uvicorn", "claude_agent_sdk", "numpy", "pybind11")
 TESTS = ["-m", "unittest", "discover", "-s", "tests", "-t", "."]
 
 
@@ -30,4 +30,6 @@ def python_with_packages():
 if __name__ == "__main__":
     if not webbuild.build():
         print("npm isn't installed: the web page wasn't built or checked.")
-    sys.exit(subprocess.run([python_with_packages(), *TESTS], cwd=ROOT).returncode)
+    python = python_with_packages()
+    subprocess.run([python, ROOT / "enginebuild.py"], cwd=ROOT, check=True)  # a compile error fails the check
+    sys.exit(subprocess.run([python, *TESTS], cwd=ROOT).returncode)

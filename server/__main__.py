@@ -2,13 +2,28 @@
 
 import subprocess
 
+import enginebuild
 import webbuild
-from server.app import BUILT_PAGE, PLAIN_PAGE, make_app
-from server.toolkits.app_server import serve
+
+
+def current_engine():
+    """ndl's bindings, rebuilt if the C++ changed (after an undo, say). The app runs without them."""
+    try:
+        reason = enginebuild.build()
+        if reason:
+            print(f"ndl's filters are off: {reason}.", flush=True)
+    except (OSError, subprocess.CalledProcessError) as e:
+        print(f"ndl's filters couldn't be built: {e}", flush=True)
+
+
+current_engine()  # before server.app, which loads them
+
+from server.app import BUILT_PAGE, PLAIN_PAGE, make_app  # noqa: E402
+from server.toolkits.app_server import serve  # noqa: E402
 
 
 def current_page():
-    """The full page, rebuilt if its sources changed (after an undo, say); else the plain one."""
+    """The full page, rebuilt if its sources changed; else the plain one."""
     try:
         if webbuild.build():
             return BUILT_PAGE

@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse
 from server.assistant import make_assistant
 from server.toolkits.ai_assistant import router
 from server.toolkits.app_server import create
+from server.workspace import Workspace, volume_router
 
 ROOT = Path(__file__).resolve().parent.parent
 PLAIN_PAGE = ROOT / "web" / "page"  # needs no build step: shown when the full page couldn't be built
@@ -30,4 +31,5 @@ def make_app(context, page=PLAIN_PAGE):
     for name, path in SCRIPTS.items():
         app.get(f"/api/{name}", include_in_schema=False)(script_route(path))
     app.include_router(router(make_assistant(context)))
+    app.include_router(volume_router(Workspace()))
     return app

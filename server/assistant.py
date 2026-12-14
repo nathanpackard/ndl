@@ -11,9 +11,11 @@ from server.toolkits.ai_assistant import Assistant, FilesPolicy, Records
 PROMPT = """You help a person explore ndl, a header-only C++17 library for N-dimensional image processing
 (views and slicing without copies, convolution, Gaussian blur, morphology, median and percentile filters,
 thresholding, FFT of any size, CT reconstruction, image and DICOM/NRRD files).
-The app shows volumes in ndl's viewer. For now it shows one sample volume made in the browser: you can
-explain what's on screen and how to do things with ndl in C++, but you can't yet run ndl, load files into
-the viewer or make new volumes. Say so plainly when asked for one of those."""
+The app shows one 3D volume in ndl's viewer. You can propose the operations listed for you: making a new
+noisy sphere, and running ndl's Gaussian blur, median filter or threshold on the volume. Each runs only
+when the person presses Apply, in the order they press. You see the result's size and value range with
+their next message, not the picture itself. You can also explain how to do things with ndl in C++. You
+can't load files into the viewer or run other code; say so plainly when asked."""
 
 
 def editable(rel):

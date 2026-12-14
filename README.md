@@ -40,7 +40,7 @@ For local dev/test iteration with every `assert()` in the codebase active (e.g. 
 
 ## Web App
 
-A small web app that shows a sample volume in ndl's viewer, with an assistant beside it. It answers only this computer. The full page is built with npm when you start it; without npm a plain page with no assistant is shown.
+A small web app that shows a noisy sphere in ndl's viewer and runs ndl's blur, median filter and threshold on it (through pybind11 bindings in `native/`, built at start; they need a C++17 compiler and Python's development headers), with an assistant beside it. It answers only this computer. The full page is built with npm when you start it; without npm a plain page with no assistant is shown.
 
 ```
 pip install -r requirements.txt
