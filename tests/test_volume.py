@@ -2,6 +2,8 @@
 import io
 import shutil
 import struct
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -123,11 +125,21 @@ class Portal(unittest.TestCase):
             buffer = io.BytesIO()
             np.save(buffer, a)
             for kind in ("png", "bmp"):
-                if kind == "bmp" and a.ndim == 2:
-                    continue  # ndl writes gray BMPs that it can't read back
                 self.load("a.npy", buffer.getvalue())
                 self.load(f"a.{kind}", self.export(kind))
                 np.testing.assert_array_equal(self.volume(), a, kind)
+
+    @unittest.skipIf(shutil.which("ffmpeg") is None, "ffmpeg isn't installed")
+    def test_jpeg_gray_and_color(self):
+        for pixels, source, shape in (("gray", "color=c=0x808080", [24, 32]), ("yuvj420p", "color=c=red", [24, 32, 3])):
+            with tempfile.TemporaryDirectory() as folder:
+                out = Path(folder) / "a.jpg"
+                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"{source}:s=32x24", "-frames:v", "1",
+                                "-pix_fmt", pixels, str(out)], check=True)
+                info = self.load("a.jpg", out.read_bytes())
+            self.assertEqual(info["shape"], shape)
+        self.assertGreater(self.volume()[..., 0].mean(), 200)  # red first
+        self.assertLess(self.volume()[..., 2].mean(), 60)
 
     def test_slices_stack_and_undo_goes_back(self):
         one = io.BytesIO()

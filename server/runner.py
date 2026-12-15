@@ -58,8 +58,8 @@ def load_file(path, shape=None, dtype="uint8", offset=0, width=0):
         return ndl._load_video(path, width)
     if kind in ("png", "bmp", "jpg", "jpeg"):
         a = ndl._load_image(path)
-        if kind == "bmp":  # stored blue first
-            a = np.concatenate([a[..., 2::-1], a[..., 3:]], axis=-1)
+        if a.shape[-1] == 1:
+            return a[..., 0]
         if a.shape[-1] == 4 and (a[..., 3] == 255).all():
             a = a[..., :3]
         if a.shape[-1] >= 3 and (a[..., 0:1] == a[..., :3]).all():
@@ -93,8 +93,6 @@ def save_file(a, path):
     else:
         if ndl is None:
             raise ValueError("ndl's file writers couldn't be built on this computer.")
-        if kind == "bmp" and a.ndim == 3 and a.shape[-1] == 3:
-            a = np.ascontiguousarray(a[..., ::-1])
         ndl._save(a, path)
 
 

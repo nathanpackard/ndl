@@ -188,3 +188,20 @@ TEST(ImageIO, TestImages) {
 	reportPassFail(passfail);
 }
 
+
+// A BMP file stores blue first; load() and save() give and take red first, like PNG.
+TEST(ImageIO, BmpFileIsBlueFirstAndTheImageRedFirst) {
+	std::vector<uint8_t> rgb{ 10, 20, 30, 40, 50, 60 }; // two pixels
+	Image<uint8_t, 3> img(rgb.data(), { 3, 2, 1 });
+	std::string path = outputFolder + "/ndl_bmp_order_test.bmp";
+	image_io::save(img, path);
+
+	std::ifstream file(path, std::ios::binary);
+	file.seekg(54);
+	std::vector<char> stored(6);
+	file.read(stored.data(), 6);
+	EXPECT_EQ(std::vector<uint8_t>(stored.begin(), stored.end()), (std::vector<uint8_t>{ 30, 20, 10, 60, 50, 40 }));
+
+	std::array<int, 3> extent;
+	EXPECT_EQ(image_io::load(path, extent), rgb);
+}

@@ -64,7 +64,7 @@ namespace ndl
 				printf("width * height: %d\r\n", decoder.GetWidth() * decoder.GetHeight());
 				printf("size: %zu\r\n", decoder.GetImageSize());
 
-				extent = { 3, decoder.GetWidth(), decoder.GetHeight() };
+				extent = { decoder.IsColor() ? 3 : 1, decoder.GetWidth(), decoder.GetHeight() };
 				unsigned char* data = (unsigned char*)decoder.GetImage();
 				std::vector<uint8_t> result(data, data + std::accumulate(extent.begin(), extent.end(), 1, std::multiplies<int>()));
 				free(buf);
@@ -97,6 +97,7 @@ namespace ndl
 						continue;
 					}
 				}
+				for (std::size_t p = 0; p < resultData.size(); p += nColors) std::swap(resultData[p], resultData[p + 2]);
 				return resultData;
 			}
 			if (extension == "png")
@@ -289,8 +290,9 @@ namespace ndl
 					else throw std::runtime_error("the first dimensions for 3D represents color, an unsupported number of colors was selected");
 					auto flipped = image.view({}, {}, {1, 1, -1});
 					int padding = (4 - ((bmp.bmih.biWidth * image.extent()[0]) % 4)) % 4;
+					const int width = image.extent()[1], height = image.extent()[2], colors = image.extent()[0];
 					int x = 0;
-					bmp.data = std::vector<unsigned char>((bmp.bmih.biWidth + padding) * bmp.bmih.biHeight * (image.extent()[0]));
+					bmp.data = std::vector<unsigned char>((bmp.bmih.biWidth * image.extent()[0] + padding) * bmp.bmih.biHeight);
 					auto i = bmp.data.begin();
 					for (auto r = flipped.begin(); r != flipped.end(); ++r)
 					{
@@ -304,6 +306,13 @@ namespace ndl
 							continue;
 						}
 					}
+					if (image.extent()[0] >= 3) // the file wants blue first
+						for (int y = 0; y < height; y++)
+							for (int p = 0; p < width; p++)
+							{
+								std::size_t at = static_cast<std::size_t>(y) * (width * colors + padding) + static_cast<std::size_t>(p) * colors;
+								std::swap(bmp.data[at], bmp.data[at + 2]);
+							}
 				}
 				else if (DIM == 2)
 				{
