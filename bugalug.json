@@ -38,9 +38,9 @@
       "python": []
     },
     "ai-assistant": {
-      "version": "2.4.0",
+      "version": "2.7.0",
       "scope": "builtin",
-      "hash": "c85fdfaf256efed3",
+      "hash": "f0960cd6cbad9e8a",
       "answers": {
         "name": "Assistant",
         "models": [

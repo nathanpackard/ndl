@@ -522,6 +522,21 @@ export interface components {
              */
             context: string;
         };
+        /** Meter */
+        Meter: {
+            /**
+             * Spent
+             * @description dollars used in the last day
+             */
+            spent: number;
+            /**
+             * Limit
+             * @description dollars allowed in a day
+             */
+            limit: number;
+            /** Resets At */
+            resets_at: number | null;
+        };
         /** Model */
         Model: {
             /** Id */
@@ -586,6 +601,8 @@ export interface components {
              */
             team: boolean;
             limit: components["schemas"]["LimitView"];
+            /** @description the usage meter, when the app sets an allowance */
+            allowance: components["schemas"]["Meter"] | null;
             /** Conversations */
             conversations: components["schemas"]["ConversationSummary"][];
         };

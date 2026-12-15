@@ -26,6 +26,7 @@ export type AssistantEvent =
   | ({ type: "limit" } & LimitView)
   | { type: "error"; text: string }
   | { type: "note"; text: string }
+  | { type: "steps"; steps: { text: string; state: "todo" | "doing" | "done" }[] }
   | { type: "done"; cost: number; error: boolean; queued: number }
   | { type: "idle" };
 

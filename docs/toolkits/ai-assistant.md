@@ -56,6 +56,37 @@ logs → `Records(logs=…)`.
   every value in `describe`: it comes from a model.
 - **The team**, in the context's own files: `CLAUDE.md`, `.claude/rules/`, `.claude/agents/`, `.claude/skills/`.
 
+## Extension points (2.5)
+
+Plug your own steps in with `Assistant(...)` arguments; never fork the engine (`server/hooks.py` has the details):
+
+- `extra_tools=[ExtraTool(name, description, input_schema, handler)]`: tools of your own. List the name in the
+  policy's `allowed_tools`, or the policy refuses it like any tool.
+- `on_edit(conv, tool, file, input)`: runs once an edit is allowed, before it happens; return a reason to stop it.
+- `after_turn(conv, turn)`: runs when a turn finishes, before "done"; return `Verdict(notes=[…], again="…")` to add
+  notes for the next message or to ask for one more round (once).
+- `memory=Memory(load, save)`, `trace=sink(record)`, `before_request()` / `on_usage(usage)` (other models only).
+- `FilesPolicy(readable=lambda: [folders])`: more folders it may read (never change).
+
+Every hook may be async, and a failing one never breaks the conversation (except `on_edit`, which stops that edit).
+
+## Grown from Bugalug's own assistant (2.6)
+
+- Refused commands come with the way that works (`shell.command_hint`; `FilesPolicy(hints=[((names,), text)])` adds yours).
+- `guard_secrets=True` (default) refuses edits that write a key, token or private key; `secret_patterns=[(label, regex)]` adds yours (`server/guard.py`).
+- `report_style=True` (or your own text) asks for the What changed / Try it / Not checked report.
+- Changing the model between turns says "Switched to X (from Y)" once.
+- `Assistant.note(text)` tells the assistant something at its next message, even with no conversation open.
+- `Assistant.page(cid, limit, before)` reads a long conversation a part at a time; `Records.list` is cached.
+
+## Grown from the apps (2.7)
+
+- `carry_on=True` resumes by itself after a limit resets. `allowance=Allowance(file, daily_usd, who=lambda conv: person)`
+  caps a person's day (it counts what turns cost; turns on API or local models report tokens, not dollars).
+- Plan steps arrive as `steps` events. `place=` names places in plain words. `watch=Watch(folder)` tells it what changed
+  outside. `validate=fn(conv, files)` returns problems (a string or list) for one more round to fix.
+- `await assistant.ask_readonly(question, root=…)` for one-shot jobs (a summary, a suggestion): looks, never changes.
+
 ## Models and privacy
 
 The person picks: their Claude login (the owner only, when they've turned it on), Anthropic, Google or OpenAI

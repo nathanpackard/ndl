@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import tempfile
+import time
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -15,7 +16,7 @@ from claude_agent_sdk import (AssistantMessage, PermissionResultAllow, RateLimit
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from server.toolkits.ai_assistant import Assistant, FilesPolicy, Records, loop, router, team
+from server.toolkits.ai_assistant import Allowance, Assistant, ExtraTool, FilesPolicy, Memory, Records, Verdict, Watch, loop, plan_steps, router, team
 from server.toolkits.app_server import limits
 
 
@@ -70,7 +71,8 @@ class FakeClient:
                         p.write_text(p.read_text().replace(inp["old_string"], inp["new_string"], 1))
                 yield UserMessage(content=[ToolResultBlock(tid, "done" if ok else getattr(result, "message", ""), not ok)])
             elif kind == "limit":
-                info = SimpleNamespace(status=step[1], rate_limit_type="five_hour", resets_at=None, utilization=0.9)
+                info = SimpleNamespace(status=step[1], rate_limit_type="five_hour", utilization=0.9,
+                                       resets_at=time.time() + step[2] if len(step) > 2 else None)
                 yield RateLimitEvent(rate_limit_info=info, uuid="u", session_id="s")
             elif kind == "result":
                 yield ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1,
@@ -503,3 +505,414 @@ class SharedContexts(Base):
         self.run_turns(self.a.conversation("c2"), "hello")
         self.assertEqual(FakeClient.made[-1].options["setting_sources"], [])
 
+
+class ExtensionPoints(Base):
+    """What an app (or Bugalug) plugs in: extra tools, memory, a trace, and steps around edits and turns."""
+
+    def make(self, **more):
+        policy = more.pop("policy", self.policy)
+        return Assistant("test-app", workdir=lambda: self.root, records=Records(lambda: self.root / ".state"),
+                         policy=policy, prompt=lambda c: "Be helpful.", name="Chef", model_for=lambda mode: "sonnet",
+                         client_factory=FakeClient, usage_log=lambda: self.home / "usage.jsonl", **more)
+
+    def drive(self, a, text, cid="h1"):
+        async def go():
+            conv = a.conversation(cid)
+            q = conv.subscribe()
+            conv.send(text)
+            seen = []
+            while not seen or seen[-1]["type"] != "done":
+                seen.append(await asyncio.wait_for(q.get(), 10))
+            return conv, seen
+        return asyncio.run(go())
+
+    def edit(self):
+        return {"file_path": str(self.root / "notes" / "a.md"), "old_string": "cold", "new_string": "warm"}
+
+    def test_on_edit_is_told_and_can_stop_an_edit(self):
+        self.settings["edit"] = "do"
+        told = []
+        a = self.make(on_edit=lambda conv, tool, rel, inp: told.append((tool, rel)))
+        FakeClient.scripts = [[("tool", "Edit", self.edit()), ("result", 0.0)]]
+        self.drive(a, "warmer")
+        self.assertEqual(told, [("Edit", "notes/a.md")])
+        self.assertIn("warm", (self.root / "notes" / "a.md").read_text())
+        (self.root / "notes" / "a.md").write_text("The cold day.\n")
+        a = self.make(on_edit=lambda conv, tool, rel, inp: "No snapshot could be taken.")
+        FakeClient.scripts = [[("tool", "Edit", self.edit()), ("result", 0.0)]]
+        self.drive(a, "warmer")
+        self.assertEqual((self.root / "notes" / "a.md").read_text(), "The cold day.\n")
+
+    def test_after_turn_may_add_notes_and_ask_for_one_more_round_and_done_comes_last(self):
+        calls = []
+
+        async def after(conv, turn):
+            calls.append(turn["text"])
+            return Verdict(notes=["MARK-NOTE"], again="MARK-AGAIN")  # asks every time: only one more round
+        a = self.make(after_turn=after)
+        conv, seen = self.drive(a, "first")
+        self.assertEqual(len(FakeClient.made[0].queries), 2)
+        self.assertIn("MARK-AGAIN", FakeClient.made[0].queries[1])
+        self.assertIn("MARK-NOTE", FakeClient.made[0].queries[1])
+        self.assertEqual(calls, ["first", "MARK-AGAIN"])
+        self.assertEqual([e["type"] for e in seen].count("done"), 1)
+        self.assertEqual(seen[-1]["type"], "done")
+
+    def test_a_failing_after_turn_is_shown_and_doesnt_break_the_conversation(self):
+        def after(conv, turn):
+            raise RuntimeError("boom")
+        conv, seen = self.drive(self.make(after_turn=after), "hi")
+        self.assertTrue(any(e["type"] == "error" and "boom" in e["text"] for e in seen))
+        self.assertEqual(seen[-1]["type"], "done")
+
+    def test_notes_are_kept_in_the_record(self):
+        a = self.make()
+        conv, _ = self.drive(a, "hi")
+        conv.notes.append("MARK-KEPT")
+        conv.save()
+        self.assertIn("MARK-KEPT", a.records.load("h1")["notes"])
+
+    def test_trace_sees_events_and_each_turns_model_tokens_and_time(self):
+        seen = []
+        self.drive(self.make(trace=seen.append), "hi")
+        self.assertIn("event", [r["kind"] for r in seen])
+        turn = next(r for r in seen if r["kind"] == "turn")
+        self.assertEqual((turn["conversation"], turn["model"].split(":")[0]), ("h1", "claude"))
+        self.assertIn("seconds", turn)
+        broken = self.make(trace=lambda r: 1 / 0)  # a failing sink never breaks anything
+        self.assertEqual(self.drive(broken, "hi", "h2")[1][-1]["type"], "done")
+
+    def test_memory_is_told_at_the_start_and_saved_at_the_end(self):
+        saved = []
+        memory = Memory(load=lambda conv: "MARK-REMEMBERED", save=lambda conv, summary: saved.append(summary))
+        a = self.make(memory=memory)
+        conv, _ = self.drive(a, "one")
+        self.assertIn("MARK-REMEMBERED", FakeClient.made[0].queries[0])
+        self.run_turns(conv, "two")
+        self.assertNotIn("MARK-REMEMBERED", FakeClient.made[0].queries[1])
+        asyncio.run(a.end("h1"))
+        self.assertEqual(len(saved), 1)
+
+    def test_an_extra_tool_is_offered_to_claude_and_decided_by_the_policy(self):
+        tool = ExtraTool("lookup", "Look something up.", {"type": "object", "properties": {"q": {"type": "string"}}},
+                         lambda conv, inp: "FOUND " + inp["q"])
+        allowing = FilesPolicy(root=lambda: self.root, allowed_tools=("lookup",))
+        a = self.make(extra_tools=[tool], policy=allowing)
+        conv, _ = self.drive(a, "hi")
+        self.assertIn("extras", FakeClient.made[0].options["mcp_servers"])
+        ctx = SimpleNamespace(agent_id=None, tool_use_id=None)
+        allowed = asyncio.run(conv.can_use_tool("mcp__extras__lookup", {"q": "x"}, ctx))
+        self.assertIsInstance(allowed, PermissionResultAllow)
+        self.assertEqual(asyncio.run(conv._extra_call(tool, {"q": "x"})), "FOUND x")
+        refusing = self.make(extra_tools=[tool])  # the policy doesn't list it: refused, like any tool
+        conv, _ = self.drive(refusing, "hi", "h2")
+        refused = asyncio.run(conv.can_use_tool("mcp__extras__lookup", {"q": "x"}, ctx))
+        self.assertNotIsInstance(refused, PermissionResultAllow)
+
+    def test_a_failing_extra_tool_is_the_models_to_read(self):
+        def broken(conv, inp):
+            raise ValueError("no index")
+        tool = ExtraTool("lookup", "x", {"type": "object"}, broken)
+        conv, _ = self.drive(self.make(extra_tools=[tool]), "hi")
+        self.assertIn("no index", asyncio.run(conv._extra_call(tool, {})))
+
+    def test_a_policy_can_name_more_folders_to_read(self):
+        other = self.home / "shared"
+        other.mkdir()
+        (other / "x.txt").write_text("hi")
+        policy = FilesPolicy(root=lambda: self.root, readable=lambda: [other])
+        conv = self.a.conversation("p1")
+        for path, allowed in ((other / "x.txt", True), (self.home / "elsewhere.txt", False)):
+            decision = asyncio.run(policy.decide(conv, "Read", {"file_path": str(path)}, None))
+            self.assertEqual(type(decision).__name__, "Allow" if allowed else "Deny")
+        decision = asyncio.run(policy.decide(conv, "Write", {"file_path": str(other / "x.txt"), "content": "x"}, None))
+        self.assertEqual(type(decision).__name__, "Deny")  # readable isn't editable
+
+
+class ExtensionPointsOtherModels(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp())
+        self.root = self.home / "ctx"
+        self.root.mkdir()
+        env = mock.patch.dict(os.environ, {"BUGALUG_HOME": str(self.home / "bugalug"), "XDG_CACHE_HOME": str(self.home / "cache"),
+                                           "BUGALUG_OLLAMA": "http://127.0.0.1:1", "ANTHROPIC_API_KEY": "",
+                                           "OPENAI_API_KEY": "test-key", "GEMINI_API_KEY": "", "GOOGLE_API_KEY": ""})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def run_with(self, model, tool, allowed, **more):
+        a = Assistant("test-app", workdir=lambda: self.root, records=Records(lambda: self.root / ".state"),
+                      policy=FilesPolicy(root=lambda: self.root, allowed_tools=allowed), prompt=lambda c: "",
+                      provider_factory=lambda name: model, usage_log=lambda: self.home / "usage.jsonl",
+                      extra_tools=[tool], **more)
+
+        async def go():
+            conv = a.conversation("c1")
+            conv.send("look it up")
+            while conv.busy:
+                await asyncio.sleep(0.01)
+        asyncio.run(go())
+
+    def test_an_extra_tool_runs_only_when_the_policy_allows_it(self):
+        ran = []
+        tool = ExtraTool("lookup", "Look up.", {"type": "object"}, lambda conv, inp: ran.append(inp) or "FOUND")
+        model = FakeModel([call("lookup", q="x")], [said("Done.")])
+        self.run_with(model, tool, ("lookup",))
+        self.assertEqual(ran, [{"q": "x"}])
+        self.assertIn("lookup", model.asked[0][2])
+        self.assertEqual(model.asked[1][1][-1]["content"][0]["content"], "FOUND")
+        ran.clear()
+        model = FakeModel([call("lookup", q="x")], [said("Done.")])
+        self.run_with(model, tool, ())
+        self.assertEqual(ran, [])  # refused by the policy: never ran
+        self.assertTrue(model.asked[1][1][-1]["content"][0]["is_error"])
+
+    def test_before_request_and_on_usage_surround_each_request(self):
+        log = []
+        tool = ExtraTool("lookup", "x", {"type": "object"}, lambda conv, inp: "ok")
+        self.run_with(FakeModel([said("Hi.")]), tool, (), before_request=lambda: log.append("before"),
+                      on_usage=lambda usage: log.append("usage"))
+        self.assertEqual(log, ["before", "usage"])
+
+
+class GrownFromBugalug(Base):
+    """2.6.0: what Bugalug's own coding assistant does that apps want too."""
+
+    def make(self, **more):
+        return Assistant("test-app", workdir=lambda: self.root, records=Records(lambda: self.root / ".state"),
+                         policy=self.policy, prompt=lambda c: "Be helpful.", name="Chef", model_for=lambda mode: "sonnet",
+                         client_factory=FakeClient, usage_log=lambda: self.home / "usage.jsonl", **more)
+
+    def drive(self, a, text, cid="g1"):
+        async def go():
+            conv = a.conversation(cid)
+            q = conv.subscribe()
+            conv.send(text)
+            seen = []
+            while not seen or seen[-1]["type"] != "done":
+                seen.append(await asyncio.wait_for(q.get(), 10))
+            return conv, seen
+        return asyncio.run(go())
+
+    def test_a_refused_command_comes_with_the_way_that_works(self):
+        from server.toolkits.ai_assistant import shell
+        why = "cat isn't one of the commands that run here"
+        self.assertIn("Read tool", shell.command_hint("cat x", why))
+        self.assertIn("Glob", shell.command_hint("ls -la", "ls isn't one of the commands that run here"))
+        self.assertIn("no network", shell.command_hint("curl x", "curl isn't one of the commands that run here").lower())
+        self.assertIn("saves changes itself", shell.command_hint("git commit -m x", "git commit isn't read-only"))
+        self.assertIn("without $", shell.command_hint("echo $HOME", "it expands $ or ` (use single quotes)"))
+        self.assertEqual(shell.command_hint("frobnicate", "frobnicate isn't one of the commands that run here"), "")
+        mine = [(("cat",), "Use the app's viewer.")]
+        self.assertIn("app's viewer", shell.command_hint("cat x", why, mine))
+
+    def test_the_policys_refusal_names_the_way_that_works(self):
+        conv = self.a.conversation("h1")
+        decision = asyncio.run(self.policy.decide(conv, "Bash", {"command": "cat notes/a.md"}, None))
+        self.assertEqual(type(decision).__name__, "Deny")
+        self.assertIn("Read tool", decision.message)
+        self.assertIn("Don't try variants", decision.message)
+
+    def test_a_secret_is_never_written_into_a_file(self):
+        key = "sk-ant-" + "a1B2" * 8
+        private = "-----BEGIN " + "RSA PRIVATE KEY-----"
+        word = "pass" + "word = " + '"' + "x" * 10 + '"'
+        a = self.make()
+        for tool, inp in (("Write", {"content": f"KEY = '{key}'"}), ("Edit", {"new_string": private}),
+                          ("MultiEdit", {"edits": [{"new_string": "fine"}, {"new_string": word}]})):
+            why = a.secret_refusal(tool, inp)
+            self.assertIn("Refused", why, tool)
+            self.assertNotIn(key, why)
+        self.assertEqual(a.secret_refusal("Edit", {"new_string": "The warm day."}), "")
+        self.assertEqual(a.secret_refusal("Read", {"new_string": key}), "")
+        self.assertEqual(self.make(guard_secrets=False).secret_refusal("Write", {"content": key}), "")
+        mine = self.make(secret_patterns=[("an internal code", r"ZZ-\d{6}")])
+        self.assertIn("an internal code", mine.secret_refusal("Write", {"content": "ZZ-123456"}))
+
+    def test_an_edit_with_a_secret_is_refused_and_the_file_is_unchanged(self):
+        self.settings["edit"] = "do"
+        edit = {"file_path": str(self.root / "notes" / "a.md"), "old_string": "cold", "new_string": "AKIA" + "B" * 16}
+        FakeClient.scripts = [[("tool", "Edit", edit), ("result", 0.0)]]
+        conv, _ = self.drive(self.make(), "add it")
+        self.assertEqual((self.root / "notes" / "a.md").read_text(), "The cold day.\n")
+        self.assertTrue(any(e["type"] == "refused" and "access key" in e["text"] for e in conv.record["turns"][0]["events"]))
+
+    def test_the_report_style_is_asked_for_only_when_wanted(self):
+        self.drive(self.make(), "hi", "r1")
+        self.assertNotIn("What changed", FakeClient.made[-1].options["system_prompt"]["append"])
+        self.drive(self.make(report_style=True), "hi", "r2")
+        self.assertIn("**What changed**", FakeClient.made[-1].options["system_prompt"]["append"])
+        self.drive(self.make(report_style="Say it in rhyme."), "hi", "r3")
+        self.assertIn("Say it in rhyme.", FakeClient.made[-1].options["system_prompt"]["append"])
+
+    def test_changing_the_model_says_so_once(self):
+        a = self.make()
+        current = {"model": "claude:sonnet"}
+        a.model = lambda conv=None, mode=None: current["model"]
+        conv, first = self.drive(a, "one")
+        self.assertFalse(any("Switched" in e.get("text", "") for e in first))
+        current["model"] = "claude:opus"
+
+        async def second():
+            q = conv.subscribe()
+            conv.send("two")
+            seen = []
+            while not seen or seen[-1]["type"] != "done":
+                seen.append(await asyncio.wait_for(q.get(), 10))
+            return seen
+        seen = asyncio.run(second())
+        switched = [e["text"] for e in seen if "Switched" in e.get("text", "")]
+        self.assertEqual(len(switched), 1)
+        self.assertIn("opus", switched[0].lower())
+        self.assertIn("sonnet", switched[0].lower())
+
+    def test_a_note_reaches_the_newest_conversation_even_when_none_is_open(self):
+        a = self.make()
+        self.drive(a, "hello", "n1")
+        asyncio.run(a.end("n1"))
+        a.note("MARK-KEPT: the person kept your change.")
+        restarted = self.make()
+        self.drive(restarted, "next", "n1")
+        self.assertIn("MARK-KEPT", FakeClient.made[-1].queries[0])
+        open_one = self.make()
+        open_conv, _ = self.drive(open_one, "hi", "n2")
+        open_one.note("MARK-LIVE")
+        self.assertIn("MARK-LIVE", open_conv.notes)
+
+    def test_a_long_conversation_is_read_a_part_at_a_time_and_the_list_is_cached(self):
+        a = self.make()
+        rec = a.records.new("p1", "chat")
+        rec["title"] = "long"
+        rec["turns"] = [{"time": float(n), "text": f"turn {n}", "events": []} for n in range(5)]
+        a.records.save(rec)
+        page = a.page("p1", limit=2)
+        self.assertEqual((page["first"], page["total"], [t["text"] for t in page["turns"]]), (3, 5, ["turn 3", "turn 4"]))
+        page = a.page("p1", limit=2, before=3)
+        self.assertEqual((page["first"], [t["text"] for t in page["turns"]]), (1, ["turn 1", "turn 2"]))
+        self.assertIsNone(a.page("nope"))
+        self.assertEqual([r["id"] for r in a.records.list()], ["p1"])
+        rec["title"] = "a much longer title than before"
+        a.records.save(rec)
+        self.assertEqual(a.records.list()[0]["title"], "a much longer title than before")
+        (self.root / ".state" / "p1.json").unlink()
+        self.assertEqual(a.records.list(), [])
+
+
+
+class GrownFromTheApps(GrownFromBugalug):
+    """2.7.0: what WritingBuddy's, Bugalug's and the other apps' assistants do that apps want too."""
+
+    def test_the_plan_becomes_steps_in_plain_words(self):
+        todos = {"todos": [{"content": "Read it", "status": "completed", "activeForm": "Reading it"},
+                           {"content": "Fix it", "status": "in_progress", "activeForm": "Fixing it"},
+                           {"content": "Check it", "status": "pending", "activeForm": "Checking it"}]}
+        self.assertEqual(plan_steps(todos), [{"text": "Read it", "state": "done"}, {"text": "Fixing it", "state": "doing"},
+                                             {"text": "Check it", "state": "todo"}])
+        FakeClient.scripts = [[("tool", "TodoWrite", todos), ("result", 0.0)]]
+        conv, seen = self.drive(self.make(), "plan it")
+        steps = [e for e in seen if e["type"] == "steps"]
+        self.assertEqual([s["state"] for s in steps[0]["steps"]], ["done", "doing", "todo"])
+        self.assertEqual(conv.record["turns"][0]["events"][-1]["type"], "steps")  # kept with the turn
+
+    def test_places_are_named_the_apps_way(self):
+        from server.toolkits.ai_assistant import describe_tool
+        self.assertEqual(describe_tool("Read", {"file_path": "/x/notes/a.md"}), "Reading a.md")
+        self.assertEqual(describe_tool("Edit", {"file_path": "/x/notes/a.md"}, lambda p: "the notes"), "Changing the notes")
+        a = self.make(place=lambda p: "the book")
+        self.assertEqual(a.describe("Read", {"file_path": "/x/y"}), "Reading the book")
+
+    def test_changes_made_outside_are_told_once_and_its_own_are_not(self):
+        a = self.make(watch=Watch(lambda: self.root))
+        conv, _ = self.drive(a, "hello", "w1")
+        (self.root / "notes" / "b.md").write_text("new")  # the person adds a file between messages
+        (self.root / "notes" / "a.md").write_text("The very cold day.\n")
+
+        async def again(text):
+            q = conv.subscribe()
+            conv.send(text)
+            while True:
+                if (await asyncio.wait_for(q.get(), 10))["type"] == "done":
+                    return
+        asyncio.run(again("next"))
+        told = FakeClient.made[-1].queries[-1]
+        self.assertIn("added: notes/b.md", told)
+        self.assertIn("changed: notes/a.md", told)
+        asyncio.run(again("and then"))
+        self.assertNotIn("Changed outside", FakeClient.made[-1].queries[-1])
+
+    def test_validate_gets_the_files_changed_and_one_round_to_fix(self):
+        self.settings["edit"] = "do"
+        seen = []
+
+        def validate(conv, files):
+            seen.append(files)
+            return ["notes/a.md: still says cold"] if len(seen) == 1 else None
+        FakeClient.scripts = [[("tool", "Edit", {"file_path": str(self.root / "notes" / "a.md"), "old_string": "cold",
+                                                 "new_string": "warm"}), ("result", 0.0)]]
+        conv, _ = self.drive(self.make(validate=validate), "warmer", "v1")
+        self.assertEqual(seen[0], ["notes/a.md"])
+        self.assertIn("still says cold", FakeClient.made[0].queries[1])
+        self.assertEqual(len(FakeClient.made[0].queries), 2)
+
+    def test_it_carries_on_by_itself_once_a_limit_resets(self):
+        FakeClient.scripts = [[("limit", "rejected", 0.2), ("result", 0.0)]]
+        a = self.make(carry_on=True)
+
+        async def go():
+            conv = a.conversation("l1")
+            q = conv.subscribe()
+            conv.send("start")
+            kinds = []
+            while kinds.count("done") < 2:
+                kinds.append((await asyncio.wait_for(q.get(), 10))["type"])
+            return kinds
+        kinds = asyncio.run(go())
+        self.assertIn("limit", kinds)
+        self.assertEqual(kinds.count("done"), 2)
+        self.assertIn("carry on where you left off", FakeClient.made[0].queries[-1])
+        # off by default: the same limit leaves it waiting for the person
+        FakeClient.scripts, FakeClient.made = [[("limit", "rejected", 0.2), ("result", 0.0)]], []
+        conv, _ = self.drive(self.make(), "start", "l2")
+        time.sleep(0.4)
+        self.assertEqual(len(FakeClient.made[0].queries), 1)
+
+    def test_an_allowance_counts_each_person_a_day_and_stops_at_the_limit(self):
+        file = self.home / "allowance.jsonl"
+        allowance = Allowance(lambda: file, daily_usd=0.30, who=lambda conv: "ann")
+        a = self.make(allowance=allowance)
+        FakeClient.scripts = [[("text", "one"), ("result", 0.25)], [("text", "two"), ("result", 0.25)]]
+        self.drive(a, "one", "m1")
+        self.assertEqual(allowance.view("ann")["spent"], 0.25)
+        self.assertEqual(allowance.view("bob")["spent"], 0.0)
+        self.drive(a, "two", "m2")  # 0.25 < 0.30: still allowed, and goes past it
+        _, seen = self.drive(a, "three", "m3")
+        self.assertTrue(any(e["type"] == "limit" and e["kind"] == "allowance" for e in seen))
+        self.assertEqual(allowance.view("ann", now=time.time() + 90000)["spent"], 0.0)  # a day later
+
+
+class ReadOnlyQuestion(ExtensionPointsOtherModels):
+    """2.7.0: Assistant.ask_readonly, one question and one answer, no conversation kept."""
+
+    def ask(self, model, question="What is in it?", **more):
+        (self.root / "a.md").write_text("The cold day.\n")
+        (self.root.parent / "outside.md").write_text("SECRET")
+        a = Assistant("test-app", workdir=lambda: self.root, records=Records(lambda: self.root / ".state"),
+                      policy=FilesPolicy(root=lambda: self.root), prompt=lambda c: "", provider_factory=lambda name: model,
+                      usage_log=lambda: self.home / "usage.jsonl", **more)
+        return a, asyncio.run(a.ask_readonly(question))
+
+    def test_it_answers_and_keeps_no_conversation(self):
+        model = FakeModel([said("It is about a cold day.")])
+        a, answer = self.ask(model)
+        self.assertEqual(answer, "It is about a cold day.")
+        self.assertEqual(a.records.list(), [])
+        self.assertEqual(sorted(model.asked[0][2]), ["Glob", "Grep", "Read"])  # only looking tools are offered
+
+    def test_it_cannot_look_outside_its_folder_or_change_anything(self):
+        outside = str(self.root.parent / "outside.md")
+        model = FakeModel([call("Read", file_path=outside)], [call("Write", file_path=str(self.root / "x.md"), content="no")],
+                          [said("done")])
+        a, answer = self.ask(model)
+        self.assertEqual(answer, "done")
+        self.assertTrue(model.asked[1][1][-1]["content"][0]["is_error"])
+        self.assertFalse((self.root / "x.md").exists())

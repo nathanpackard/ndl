@@ -395,6 +395,14 @@ function Event({ ev, onAnswer, onUndo }: { ev: AssistantEvent; onAnswer: (id: st
       return <div className="ai-refused">⏸ {ev.message}</div>;
     case "note":
       return <div className="ai-tool">{ev.text}</div>;
+    case "steps":
+      return (
+        <ol className="ai-steps">
+          {ev.steps.map((s, i) => (
+            <li key={i} className={`ai-step-${s.state}`}>{s.state === "done" ? "✓" : s.state === "doing" ? "…" : "○"} {s.text}</li>
+          ))}
+        </ol>
+      );
     default:
       return null;
   }

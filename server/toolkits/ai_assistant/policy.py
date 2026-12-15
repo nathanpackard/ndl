@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Awaitable, Callable, Optional
 
-from .shell import command_refusal
+from .shell import command_hint, command_refusal
 
 READ_TOOLS = ("Read", "Grep", "Glob", "LS", "NotebookRead")
 EDIT_TOOLS = ("Edit", "MultiEdit", "Write")
@@ -127,13 +127,15 @@ class FilesPolicy:
     before_edit: Optional[Callable[..., Awaitable[Optional[str]]]] = None  # (conv, tool, rel, inp, ctx) -> reason
     show: Callable[[str, str], str] = word_diff_html
     noun: str = "context"
+    readable: Callable[[], list] = lambda: []                 # other folders it may read (never change)
+    hints: tuple = ()                                         # [(command names, hint)] for refused commands (shell.py)
 
     async def decide(self, conv, name, inp, ctx) -> "Decision":
         inp = inp or {}
         root = Path(self.root())
         if name in READ_TOOLS:
             target = inp.get("file_path") or inp.get("notebook_path") or inp.get("path") or str(root)
-            if _inside(target, root) is not None:
+            if _inside(target, root) is not None or any(_inside(target, r) is not None for r in self.readable()):
                 return Allow()
             return Deny(f"Only this {self.noun}'s own files are available here.",
                         {"type": "refused", "text": f"Kept out of {Path(target).name}: it isn't part of this {self.noun}"})
@@ -142,9 +144,10 @@ class FilesPolicy:
             if not why:
                 return Allow()
             shown = re.sub(r"\s+", " ", inp.get("command", "")).strip()
-            return Deny(f"Refused: {why}. Commands that run here: read-only git (status, diff, log, show, grep, "
-                        "ls-files, blame), and the app's declared commands. To search or read files, use Grep, "
-                        "Glob and Read.",
+            return Deny(f"Refused: {why}. {command_hint(inp.get('command', ''), why, self.hints)}Commands that run here: "
+                        "read-only git (status, diff, log, show, grep, ls-files, blame), and the app's declared "
+                        "commands. To search or read files, use Grep, Glob and Read. Don't try variants of a refused "
+                        "command.",
                         {"type": "refused", "text": f"Refused `{shown[:160]}`: {why}"})
         if name in EDIT_TOOLS:
             rel = _inside(inp.get("file_path", ""), root)

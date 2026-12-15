@@ -7,6 +7,7 @@ may only feed a filter (head, tail, wc, sort, uniq, grep). Expansion ($, backtic
 (apart from 2>/dev/null and 2>&1), backgrounding, subshells and line breaks are refused.
 """
 
+import os
 import re
 
 GIT_READS = {"status", "diff", "log", "show", "grep", "ls-files", "blame"}
@@ -99,6 +100,41 @@ def git_never(word):
     if name.startswith("--"):
         return len(name) > 2 and any(full.startswith(name) for full in GIT_NEVER)
     return name.startswith("-") and "O" in name
+
+
+# A refused command, and the way that works instead, so a lighter model stops guessing variants (one tried curl, ls,
+# rm, git commit, a heredoc and a scratch script in turn). An app can add or replace entries (`extra`, first match wins).
+COMMAND_HINTS = [
+    (("ls", "find", "tree", "du"), "To list files, use the Glob tool."),
+    (("cat", "head", "tail", "less", "more", "sed", "awk", "nl"), "To read a file, use the Read tool (offset and "
+                                                                    "limit read a part)."),
+    (("grep", "rg", "ag"), "To search the files, use the Grep tool."),
+    (("rm", "mv", "cp", "mkdir", "touch", "chmod", "ln"), "You can't delete, move or copy files: change them with Edit "
+                                                          "or Write, and tell the person if a file should go."),
+    (("curl", "wget", "nc", "ssh", "http"), "There's no network from here: tell the person what to look at instead."),
+    (("python", "node", "bash", "sh", "npx", "npm", "pytest", "uv", "pip"),
+     "Scripts don't run here, only the commands the app declares."),
+]
+GIT_WRITES = ("add", "commit", "push", "stash", "reset", "checkout")
+
+
+def command_hint(cmd, why="", extra=()):
+    """The allowed way to do what a refused command was for, as a sentence with a trailing space ("" when there's no
+    better way to name). `extra` is [(names, hint)] from the app, tried before the standard ones."""
+    if "expands" in why or "'<'" in why or "redirect" in why:
+        return "Write it without $, backticks, redirections or heredocs. "
+    words = cmd.strip().split()
+    refused = re.match(r"(\S+) isn't one of the commands", why or "")  # the one refused, not the line's first
+    if refused:
+        words = [refused.group(1)]
+    elif re.match(rf"git ({'|'.join(GIT_WRITES)})\b", why or "") or (
+            len(words) > 1 and words[0] == "git" and words[1] in GIT_WRITES):
+        return "Don't commit or move branches: the app saves changes itself. "
+    first = os.path.basename(words[0]) if words else ""
+    for names, hint in [*extra, *COMMAND_HINTS]:
+        if any(first == n or (first.startswith(n) and first[len(n):].replace(".", "").isdigit()) for n in names):
+            return hint + " "
+    return ""
 
 
 def command_refusal(cmd, allowed):

@@ -52,3 +52,7 @@
 .ai-pane pre { margin: 0; white-space: pre-wrap; font: inherit; font-size: 0.85em; }
 .ai-panel .ai-pane textarea { width: 100%; box-sizing: border-box; }
 .ai-pane > * { flex-shrink: 0; }
+
+.ai-steps { list-style: none; margin: 4px 0; padding: 0; color: var(--ai-muted); font-size: 0.9em; }
+.ai-step-done { text-decoration: line-through; }
+.ai-step-doing { color: var(--ai-fg); font-weight: 600; }
