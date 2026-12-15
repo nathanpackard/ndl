@@ -1,8 +1,8 @@
-"""Runs inside the sandbox (server/sandbox.py): the code the person applied, over the volume on screen.
+"""Runs inside the sandbox (server/sandbox.py): code the person applied or ran, over the volume on screen.
 
-In: one line of JSON ({"code", "shape", "native"}), then the volume's bytes. Out: one line of JSON
-({"printed", "error", "shape"}), then the new volume's bytes if the code made one. Whatever it prints or
-breaks stays in here."""
+In: one line of JSON ({"code", "arrays", "native", "upload", "export"}), then each array's bytes, then the
+uploaded file's. Out: one line of JSON ({"printed", "error", "shape", "dtype", "size"}), then the bytes of the new
+volume (or of the file written for download). Whatever it prints or breaks stays in here."""
 
 import io
 import json
@@ -15,48 +15,111 @@ import numpy as np
 
 MEMORY = 4 * 1024 ** 3
 PRINTED = 4000
+ndl = None
 
 
-def as_bytes(value, say):
-    """The code's `result` as 8-bit, which is what the viewer is given."""
+def as_array(value):
+    """The code's `result` in a type the app keeps and the viewer can read."""
     a = np.asarray(value)
-    if a.dtype == np.uint8:
-        return np.ascontiguousarray(a)
+    if a.dtype.kind == "c":
+        raise ValueError("result is complex: show np.abs(result) or np.angle(result).")
     if a.dtype == bool:
-        return np.ascontiguousarray(a).astype(np.uint8) * 255
-    a = a.astype(np.float64)  # raises for what isn't numbers
-    if not np.isfinite(a).all():
+        a = a.astype(np.uint8) * 255
+    elif a.dtype == np.int8:
+        a = a.astype(np.int16)
+    elif a.dtype.kind in "iu" and a.dtype.itemsize >= 4 and a.dtype != np.int32:
+        small = not a.size or (a.min() >= -2 ** 31 and a.max() < 2 ** 31)
+        a = a.astype(np.int32 if small else np.float64)
+    elif a.dtype == np.float16:
+        a = a.astype(np.float32)
+    elif a.dtype.kind not in "iu" and a.dtype not in (np.float32, np.float64):
+        a = a.astype(np.float64)  # raises for what isn't numbers
+    if a.dtype.kind == "f" and not np.isfinite(a).all():
         raise ValueError("result holds NaN or infinite values.")
-    if a.size and (a.min() < 0 or a.max() > 255):
-        low, high = a.min(), a.max()
-        say(f"(shown scaled: {low:g} to {high:g} became 0 to 255)")
-        a = (a - low) * (255 / ((high - low) or 1))
-    return np.ascontiguousarray(np.rint(a).astype(np.uint8))
+    return np.ascontiguousarray(a)
+
+
+def load_file(path, shape=None, dtype="uint8", offset=0):
+    """A picture, NRRD, DICOM, NumPy or raw file, by its extension."""
+    kind = path.rsplit(".", 1)[-1].lower()
+    if kind == "npy":
+        return np.load(path, allow_pickle=False)
+    if kind == "raw":
+        data = np.fromfile(path, dtype=dtype, offset=offset)
+        if data.size < np.prod(shape):
+            raise ValueError(f"The file holds {data.size} values; that shape needs {np.prod(shape)}.")
+        return data[:int(np.prod(shape))].reshape(shape)
+    if ndl is None:
+        raise ValueError("ndl's file readers couldn't be built on this computer.")
+    if kind in ("png", "bmp", "jpg", "jpeg"):
+        a = ndl._load_image(path)
+        if kind == "bmp":  # stored blue first
+            a = np.concatenate([a[..., 2::-1], a[..., 3:]], axis=-1)
+        if a.shape[-1] == 4 and (a[..., 3] == 255).all():
+            a = a[..., :3]
+        if a.shape[-1] >= 3 and (a[..., 0:1] == a[..., :3]).all():
+            return a[..., 0]
+        return a[..., :3]
+    if kind == "nrrd":
+        return ndl._load_nrrd(path)
+    if kind == "dcm":
+        a, slope, intercept = ndl._load_dicom(path)
+        if (slope, intercept) != (1, 0) and slope:
+            print(f"Applied the DICOM rescale: value x {slope:g} + {intercept:g}.")
+            a = a * np.float32(slope) + np.float32(intercept)
+        return a[0] if a.shape[0] == 1 else a
+    raise ValueError("Open a .png, .jpg, .bmp, .nrrd, .dcm, .npy or .raw file.")
+
+
+def save_file(a, path):
+    kind = path.rsplit(".", 1)[-1]
+    if kind == "npy":
+        np.save(path, a, allow_pickle=False)
+    elif kind == "raw":
+        a.tofile(path)
+    else:
+        if ndl is None:
+            raise ValueError("ndl's file writers couldn't be built on this computer.")
+        if kind == "bmp" and a.ndim == 3 and a.shape[-1] == 3:
+            a = np.ascontiguousarray(a[..., ::-1])
+        ndl._save(a, path)
 
 
 def main():
+    global ndl
     reply, _ = os.fdopen(os.dup(1), "wb"), os.dup2(2, 1)  # nothing printed may get into the reply
     ask = json.loads(sys.stdin.buffer.readline())
-    volume = np.frombuffer(sys.stdin.buffer.read(), np.uint8).reshape(ask["shape"]).copy()
+    scope = {"np": np, "volume": None, "reference": None, "load_file": load_file, "save_file": save_file}
+    for name, spec in ask["arrays"].items():
+        size = int(np.prod(spec["shape"])) * np.dtype(spec["dtype"]).itemsize
+        scope[name] = np.frombuffer(bytearray(sys.stdin.buffer.read(size)), spec["dtype"]).reshape(spec["shape"])
+    if ask["upload"]:
+        with open(ask["upload"], "wb") as f:
+            f.write(sys.stdin.buffer.read())
     printed = io.StringIO()
     sys.stdout = sys.stderr = printed
     sys.path.insert(0, ask["native"])
     try:
-        import ndl_native as ndl
+        import ndl_native
+        ndl = ndl_native
     except ImportError:
         ndl = None
+    scope["ndl"] = ndl
     resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
 
     out, error = None, ""
-    scope = {"np": np, "ndl": ndl, "volume": volume}
     try:
         exec(compile(ask["code"], "your code", "exec"), scope)
-        if scope.get("result") is not None:
-            out = as_bytes(scope["result"], print)
+        if ask["export"]:
+            with open(ask["export"], "rb") as f:
+                out = np.frombuffer(f.read(), np.uint8)
+        elif scope.get("result") is not None:
+            out = as_array(scope["result"])
     except BaseException as e:  # SystemExit too: it's reported like any other stop
         lines = [f"line {f.lineno}" for f in traceback.extract_tb(e.__traceback__) if f.filename == "your code"]
         error = f"{type(e).__name__}: {e}"[:1000] + (f" ({lines[-1]})" if lines else "")
-    head = {"printed": printed.getvalue()[-PRINTED:], "error": error, "shape": None if out is None else list(out.shape)}
+    head = {"printed": printed.getvalue()[-PRINTED:], "error": error,
+            "shape": None if out is None else list(out.shape), "dtype": None if out is None else out.dtype.name}
     reply.write(json.dumps(head).encode() + b"\n")
     if out is not None:
         reply.write(out.tobytes())

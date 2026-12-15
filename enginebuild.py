@@ -36,8 +36,8 @@ def missing():
 
 
 def digest():
-    headers = [ROOT / "image.h", ROOT / "mathHelpers.h",
-               *(ROOT / "image").rglob("*.h"), *(ROOT / "processing").rglob("*.h")]
+    headers = [ROOT / "image.h", ROOT / "imageIO.h", ROOT / "mathHelpers.h", ROOT / "utility.h",
+               *(f for folder in ("image", "imageIO", "processing") for f in (ROOT / folder).rglob("*.h"))]
     h = hashlib.sha256(" ".join([sys.version, *FLAGS]).encode())
     for f in [SOURCE, *sorted(headers)]:
         h.update(f.relative_to(ROOT).as_posix().encode() + b"\0" + f.read_bytes() + b"\0")

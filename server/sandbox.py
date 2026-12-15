@@ -17,9 +17,10 @@ import numpy as np
 import enginebuild
 
 RUNNER = Path(__file__).resolve().parent / "runner.py"
-SECONDS = 30
-MOST = 16 * 1024 ** 2  # values in a volume it may hand back
-SIDE = 1024
+SECONDS = 60
+MOST = 256 * 1024 ** 2  # bytes of a volume (or a download) it may hand back
+SIDE = 4096
+TYPES = ("uint8", "int16", "uint16", "int32", "float32", "float64")  # what a volume can be
 
 
 def _command(*python):
@@ -49,12 +50,19 @@ def missing():
     return f"this computer wouldn't make a sandbox: {r.stderr.decode(errors='replace')[-300:].strip()}" if r.returncode else None
 
 
-def run(code, volume, seconds=SECONDS):
-    """(the new volume or None, what the code printed). ValueError says what went wrong."""
+def run(code, volume, seconds=SECONDS, reference=None, upload=None, export=None):
+    """(the new volume or None, what the code printed). ValueError says what went wrong.
+
+    upload is (kind, bytes): a file the code finds at /tmp/in.<kind>. export is a file type: the code writes
+    /tmp/out.<kind>, and its bytes are returned in place of a volume."""
     why = missing()
     if why:
         raise RuntimeError(f"Python can't be run safely here: {why}.")
-    ask = json.dumps({"code": code, "shape": volume.shape, "native": str(enginebuild.MODULE.parent)}).encode()
+    arrays = {name: a for name, a in (("volume", volume), ("reference", reference)) if a is not None}
+    ask = json.dumps({"code": code, "native": str(enginebuild.MODULE.parent),
+                      "arrays": {n: {"shape": a.shape, "dtype": a.dtype.name} for n, a in arrays.items()},
+                      "upload": f"/tmp/in.{upload[0]}" if upload else None,
+                      "export": f"/tmp/out.{export}" if export else None}).encode()
     child = subprocess.Popen(_command("/runner.py"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.DEVNULL)
     late = threading.Event()
@@ -68,7 +76,11 @@ def run(code, volume, seconds=SECONDS):
 
     def feed():
         try:
-            child.stdin.write(ask + b"\n" + volume.tobytes())
+            child.stdin.write(ask + b"\n")
+            for a in arrays.values():
+                child.stdin.write(a.tobytes())
+            if upload:
+                child.stdin.write(upload[1])
             child.stdin.close()
         except OSError:
             pass  # it ended early; its reply (or lack of one) says why
@@ -85,25 +97,30 @@ def run(code, volume, seconds=SECONDS):
         child.stdout.close()
     if late.is_set():
         raise ValueError(f"The code was stopped after {seconds} seconds.")
-    return _read(reply)
+    return _read(reply, export)
 
 
-def _read(reply):
+def _read(reply, export=None):
     """The runner's reply, believed only as far as it can be checked: the code could have written it."""
     line, _, data = reply.partition(b"\n")
     try:
         head = json.loads(line)
-        printed, error, shape = str(head["printed"]), str(head["error"]), head["shape"]
+        printed, error, shape, dtype = str(head["printed"]), str(head["error"]), head["shape"], head["dtype"]
     except (ValueError, KeyError, TypeError):
         raise ValueError("The code stopped without an answer (out of memory, or it crashed).") from None
     if error:
         raise ValueError(f"{error}\n{printed}".strip()[-2000:])
     if shape is None:
         return None, printed
+    if export:
+        return data[:MOST], printed
     if not (isinstance(shape, list) and 2 <= len(shape) <= 4 and all(type(n) is int and 1 <= n <= SIDE for n in shape)):
-        raise ValueError("result must be a 2D, 3D or 4D array, with sides up to 1024.")
-    if math.prod(shape) > MOST:
-        raise ValueError(f"result is too big: at most {MOST:,} values.")
-    if len(data) != math.prod(shape):
+        raise ValueError(f"result must be a 2D, 3D or 4D array, with sides up to {SIDE}.")
+    if dtype not in TYPES:
+        raise ValueError("result has a type the app can't keep.")
+    size = math.prod(shape) * np.dtype(dtype).itemsize
+    if size > MOST:
+        raise ValueError(f"result is too big: at most {MOST // 1024 ** 2} MB.")
+    if len(data) != size:
         raise ValueError("The code's answer was cut short.")
-    return np.frombuffer(data, np.uint8).reshape(shape).copy(), printed
+    return np.frombuffer(data, dtype).reshape(shape).copy(), printed

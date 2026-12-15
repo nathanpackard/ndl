@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "../image.h"
+#include "../imageIO.h"
 #include "../processing/channels.h"
 #include "../processing/convolution.h"
 #include "../processing/distance_transform.h"
@@ -102,9 +103,12 @@ template<class Fn>
 py::object byType(const py::array& a, Fn fn)
 {
 	if (py::isinstance<py::array_t<std::uint8_t>>(a) || py::isinstance<py::array_t<bool>>(a)) return fn(Bytes::ensure(a));
+	if (py::isinstance<py::array_t<std::int16_t>>(a)) return fn(Array<std::int16_t>::ensure(a));
+	if (py::isinstance<py::array_t<std::uint16_t>>(a)) return fn(Array<std::uint16_t>::ensure(a));
+	if (py::isinstance<py::array_t<std::int32_t>>(a)) return fn(Array<std::int32_t>::ensure(a));
 	if (py::isinstance<py::array_t<float>>(a)) return fn(Array<float>::ensure(a));
 	if (py::isinstance<py::array_t<double>>(a)) return fn(Doubles::ensure(a));
-	throw py::type_error("Use a uint8, bool, float32 or float64 array (see .astype).");
+	throw py::type_error("Use a uint8, bool, int16, uint16, int32, float32 or float64 array (see .astype).");
 }
 
 // fn(source view, destination view), into a new array of the same shape.
@@ -901,6 +905,103 @@ static py::object coneBeamMatrix(const std::vector<double>& source, const Double
 	});
 }
 
+// ---- files (ndl's own readers and writers) ------------------------------------------------------------------
+// The app only calls these inside its sandbox, on a copy of the file the person opened.
+
+static py::object loadImage(const std::string& path)
+{
+	std::array<int, 3> extent;
+	std::vector<std::uint8_t> data = ndl::image_io::load(path, extent);
+	require(extent[0] > 0 && data.size() == static_cast<std::size_t>(extent[0]) * extent[1] * extent[2] && !data.empty(),
+		"The picture couldn't be read.");
+	Bytes out = make<std::uint8_t>(extent); // (height, width, channels)
+	std::copy(data.begin(), data.end(), out.mutable_data());
+	return std::move(out);
+}
+
+template<class T>
+py::object nrrdAs(const std::string& path)
+{
+	T* data = nullptr;
+	std::vector<int> sizes;
+	require(NRRD::load<T>(path, &data, &sizes) && data, "The NRRD couldn't be read (only raw, unpacked data is supported).");
+	std::vector<py::ssize_t> shape(sizes.rbegin(), sizes.rend());
+	Array<T> out(shape);
+	std::copy(data, data + out.size(), out.mutable_data());
+	delete[] data;
+	return std::move(out);
+}
+
+static py::object loadNrrd(const std::string& path)
+{
+	std::string type = NRRD::getDataType(path);
+	if (type == "char") return nrrdAs<char>(path);
+	if (type == "unsigned char") return nrrdAs<unsigned char>(path);
+	if (type == "short") return nrrdAs<short>(path);
+	if (type == "unsigned short") return nrrdAs<unsigned short>(path);
+	if (type == "int") return nrrdAs<int>(path);
+	if (type == "unsigned int") return nrrdAs<unsigned int>(path);
+	if (type == "float") return nrrdAs<float>(path);
+	require(type == "double", "The NRRD's type isn't supported.");
+	return nrrdAs<double>(path);
+}
+
+template<class T>
+py::object dicomAs(const std::string& path)
+{
+	std::array<int, 3> extent;
+	std::vector<T> data = ndl::image_io::load_dicom<T>(path, extent);
+	require(!data.empty(), "The DICOM file holds no picture.");
+	std::vector<py::ssize_t> shape{ extent[2], extent[1], extent[0] };
+	Array<T> out(shape);
+	std::copy(data.begin(), data.end(), out.mutable_data());
+	return std::move(out);
+}
+
+// (frames, rows, columns) of stored values, and the slope and intercept that turn them into real ones.
+static py::object loadDicom(const std::string& path)
+{
+	using namespace ndl;
+	using namespace ndl::image_io;
+	dicom info;
+	require(info.load_from_file(path), "The DICOM file couldn't be read (compressed pictures aren't supported).");
+	int bits = static_cast<int>(info.get_bit_count());
+	bool isSigned = info.pixel_representation() != 0;
+	require(bits == 8 || bits == 16 || bits == 32, "Only 8, 16 and 32 bit DICOM pictures are supported.");
+	py::object values = bits == 8 ? dicomAs<std::uint8_t>(path)
+		: bits == 32 ? dicomAs<std::int32_t>(path)
+		: isSigned ? dicomAs<std::int16_t>(path) : dicomAs<std::uint16_t>(path);
+	return py::make_tuple(values, static_cast<double>(info.rescale_slope()), static_cast<double>(info.rescale_intercept()));
+}
+
+// .nrrd keeps any type and size; .png and .bmp take uint8 pictures, gray (H,W) or color (H,W,3 or 4).
+static void save(const py::array& image, const std::string& path)
+{
+	std::string extension = path.substr(path.find_last_of('.') + 1);
+	if (extension == "nrrd")
+	{
+		byType(image, [&](auto in) {
+			std::vector<int> sizes;
+			for (py::ssize_t i = in.ndim(); i-- > 0;) sizes.push_back(static_cast<int>(in.shape(i)));
+			require(NRRD::save(path, in.data(), static_cast<int>(sizes.size()), sizes.data()), "The NRRD couldn't be written.");
+			return py::object(py::none());
+		});
+		return;
+	}
+	require(extension == "png" || extension == "bmp", "Save as .png, .bmp or .nrrd.");
+	require(py::isinstance<py::array_t<std::uint8_t>>(image), "A picture file needs uint8 values.");
+	Bytes in = Bytes::ensure(image);
+	if (in.ndim() == 2)
+	{
+		auto src = view<2>(in);
+		ndl::image_io::save(src, path);
+		return;
+	}
+	require(in.ndim() == 3 && (in.shape(2) == 3 || in.shape(2) == 4), "A picture file takes (height, width) or (height, width, 3).");
+	auto src = view<3>(in);
+	ndl::image_io::save(src, path);
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 
 PYBIND11_MODULE(ndl_native, m)
@@ -1006,6 +1107,12 @@ PYBIND11_MODULE(ndl_native, m)
 		"make_parallel_projection_matrix(rotation DxD, translation D-1) -> (D, D+1); the rotation's first D-1 rows are the detector axes");
 	m.def("make_cone_beam_projection_matrix", &coneBeamMatrix, "source_position"_a, "rotation"_a, "focal_length"_a,
 		"make_cone_beam_projection_matrix(source_position, rotation DxD, focal_length) -> (D, D+1); the rotation's last row is the viewing direction");
+
+	// files: named with _ because they're for the app's own Open and Download, not for the list of operations
+	m.def("_load_image", &loadImage);
+	m.def("_load_nrrd", &loadNrrd);
+	m.def("_load_dicom", &loadDicom);
+	m.def("_save", &save);
 
 	// every function above, by what it's for
 	py::dict groups;
