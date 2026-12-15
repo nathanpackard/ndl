@@ -34,10 +34,10 @@ describe("AssistantPanel", () => {
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByText("Warming it up.")).toBeTruthy();
     expect(onConversation).toHaveBeenCalledWith("c1");
-    expect(screen.getByText(/Change your notes/)).toBeTruthy();
+    expect(screen.getByText(/Change to your notes/)).toBeTruthy();
     expect(screen.getByText("warm").tagName).toBe("INS");
     await userEvent.type(screen.getByLabelText("Note (optional)"), "nice");
-    await userEvent.click(screen.getByRole("button", { name: "Approve" }));
+    await userEvent.click(screen.getByRole("button", { name: "Approve edit" }));
     expect(server.calls("POST /api/assistant/approvals/{rid}")[0]).toMatchObject({ params: { rid: "r1" }, body: { allow: true, note: "nice" } });
     expect(server.unknown).toEqual([]);
   });
@@ -89,7 +89,7 @@ describe("AssistantPanel", () => {
     });
     render(<AssistantPanel conversation="c3" />);
     expect(await screen.findByText(/5-hour limit is reached/)).toBeTruthy();
-    expect(await screen.findByText("Approved")).toBeTruthy();
+    expect(await screen.findByText("✓ Approved")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(server.calls("POST /api/assistant/edits/{rid}/undo")[0].params).toEqual({ rid: "r1" });
   });
@@ -170,5 +170,25 @@ describe("AssistantPanel", () => {
     expect(server.calls("PUT /api/assistant/guidance")[0].body).toEqual({ kind: "agent", name: "editor", text: "Be kind. Be brief." });
     await userEvent.click(await screen.findByRole("button", { name: "Ask" }));
     expect((screen.getByLabelText("Message to Chef") as HTMLTextAreaElement).value).toBe("Ask editor to ");
+  });
+
+  it("offers a model switch, a button for an app change, and keeps the chosen option highlighted", async () => {
+    const said = "Next?\n```choices\nTighter (recommended)\nClearer\n```\n```model\nOpus\nThis needs careful rewriting.\n```\n```app-request\nMake the text bigger.\n```";
+    const models = [{ id: "claude:sonnet", label: "Sonnet (your Claude login)", provider: "claude", sends_to: "Anthropic" },
+                    { id: "claude:opus", label: "Opus (your Claude login)", provider: "claude", sends_to: "Anthropic" }];
+    const server = fakeServer({
+      "GET /api/assistant": () => ({ ...overview(), models, model: "claude:sonnet", suggest_models: true, coding_url: "http://127.0.0.1:8760/coding" }),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c7", title: "t", mode: "chat", busy: false, queue: [],
+        turns: [{ time: 1, text: "improve it", cost: 0, events: [{ type: "text", text: said }] }] }),
+      "POST /api/assistant/conversations/{cid}/note": () => ({ ok: true, message: "" }),
+    });
+    render(<AssistantPanel conversation="c7" />);
+    expect(await screen.findByText(/Suggests Opus for this: This needs careful rewriting/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /Ask the coding assistant/ }).getAttribute("href")).toContain("prompt=Make%20the%20text%20bigger.");
+    expect(screen.getByRole("button", { name: "Tighter (recommended)" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Stay on Sonnet" }));
+    expect(server.calls("POST /api/assistant/conversations/{cid}/note")[0].body.text).toContain("declined switching to Opus");
+    expect(await screen.findByText(/Staying on Sonnet/)).toBeTruthy();
+    expect(server.unknown).toEqual([]);
   });
 });

@@ -129,6 +129,7 @@ class FilesPolicy:
     noun: str = "context"
     readable: Callable[[], list] = lambda: []                 # other folders it may read (never change)
     hints: tuple = ()                                         # [(command names, hint)] for refused commands (shell.py)
+    fixed: tuple = ()                                         # [(file or folder/, why)]: only the person changes these, never the assistant
 
     async def decide(self, conv, name, inp, ctx) -> "Decision":
         inp = inp or {}
@@ -151,6 +152,11 @@ class FilesPolicy:
                         {"type": "refused", "text": f"Refused `{shown[:160]}`: {why}"})
         if name in EDIT_TOOLS:
             rel = _inside(inp.get("file_path", ""), root)
+            for where, why in self.fixed:  # the person's own rules: told to say what it would change instead
+                if rel is not None and (rel == where or (where.endswith("/") and rel.startswith(where))):
+                    return Deny(f"{self.place(rel)} is fixed: only the person changes it, by hand. {why} Don't try "
+                                "again; tell them what you'd change there and why.",
+                                {"type": "refused", "text": f"Kept out of {self.place(rel)}: only you change that"})
             if rel is None or not self.editable(rel, conv.mode):
                 return Deny(f"That file can't be edited here (only this {self.noun}'s editable files, in this mode).",
                             {"type": "refused", "text": f"Kept from changing {Path(inp.get('file_path', '')).name}"})

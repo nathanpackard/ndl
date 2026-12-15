@@ -19,6 +19,7 @@ a message, follow the reply as it streams, approve or decline each proposed edit
 
 import asyncio
 import json
+import os
 from typing import Any, Callable, Literal, Optional, Union
 from urllib.parse import unquote, urlsplit
 
@@ -35,7 +36,7 @@ from .hooks import ExtraTool, Memory, Verdict
 from .policy import EDIT_TOOLS, READ_TOOLS, Allow, Ask, Deny, FilesPolicy, Hold, diff_html_to_text, edit_preview, word_diff_html
 from .shell import command_refusal
 
-VERSION = "2.7.0"
+VERSION = "2.8.0"
 HERE = ("127.0.0.1", "localhost", "::1")
 CONTEXT_HEADER = "x-assistant-context"
 
@@ -121,6 +122,10 @@ class Meter(Reply):
     resets_at: Optional[float] = None
 
 
+class Told(BaseModel):
+    text: str = Field(max_length=500, description="something the assistant should know at its next message (the person's answer to its suggestion)")
+
+
 class Overview(Reply):
     available: bool
     name: str
@@ -130,6 +135,8 @@ class Overview(Reply):
     model: str = Field("", description="the one used unless the person picks another")
     team: bool = Field(False, description="the app uses helpers and skills, and this context has some")
     limit: LimitView
+    suggest_models: bool = Field(False, description="the assistant may suggest a different model (shown as Switch / Stay)")
+    coding_url: Optional[str] = Field(None, description="where an app-change request can be handed on, when the app runs on Bugalug")
     allowance: Optional[Meter] = Field(None, description="the usage meter, when the app sets an allowance")
     conversations: list[ConversationSummary]
 
@@ -246,7 +253,8 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
         """Whether the assistant can run, its modes and models, its usage limit, and past conversations."""
         offered, crew = a.choices(), a.team()
         return Overview(guidance="guidance" in a.features, team=bool(crew["agents"] or crew["skills"]), available=bool(offered), name=a.name, modes=a.modes, models=offered, model=a.model(),
-                        limit=a.limit.view(), conversations=a.records.list(),
+                        limit=a.limit.view(), conversations=a.records.list(), suggest_models=a.suggest_models,
+                        coding_url=os.environ.get("BUGALUG_CODING_URL") if a.app_requests else None,
                         allowance=a.allowance.view(a.allowance.who(None)) if a.allowance else None)
 
     @r.get("/team", response_model=Team)
@@ -351,6 +359,14 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
     async def interrupt(cid: str, a: Assistant = Depends(pick)) -> Done:
         """Stop the current turn (any edit waiting for approval is declined)."""
         return Done(ok=await a.interrupt(cid))
+
+    @r.post("/conversations/{cid}/note", response_model=Done)
+    def tell(cid: str, told: Told, a: Assistant = Depends(pick)) -> Done:
+        """Tell the assistant something at its next message (e.g. the person declined its suggested model)."""
+        c = conv(a, cid)
+        c.notes.append(f"[{told.text.strip()}]")
+        c.save()
+        return Done()
 
     @r.post("/conversations/{cid}/end", response_model=Done)
     async def end(cid: str, a: Assistant = Depends(pick)) -> Done:

@@ -58,6 +58,21 @@ export function parseReply(text: string, actions: Action[]): { words: string; pr
   return { words: words.trim(), proposals, problems };
 }
 
+const FENCED = /```(model|app-request)[ \t]*\n([\s\S]*?)```/g;
+
+/** The assistant's suggestion of another model and its requests for a change to the app itself, taken out of an answer. */
+export function parseBlocks(text: string): { words: string; models: { model: string; why: string }[]; requests: string[] } {
+  const models: { model: string; why: string }[] = [], requests: string[] = [];
+  const words = text.replace(FENCED, (_, kind: string, body: string) => {
+    if (kind === "model") {
+      const [first, ...why] = body.trim().split("\n");
+      if (first?.trim()) models.push({ model: first.trim(), why: why.join(" ").trim() });
+    } else if (body.trim()) requests.push(body.trim());
+    return "";
+  });
+  return { words: words.trim(), models, requests };
+}
+
 const CHOICES = /```choices[ \t]*\n([\s\S]*?)```/;
 
 /** An answer's words, and the options it offers the person as buttons. */

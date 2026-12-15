@@ -56,3 +56,8 @@
 .ai-steps { list-style: none; margin: 4px 0; padding: 0; color: var(--ai-muted); font-size: 0.9em; }
 .ai-step-done { text-decoration: line-through; }
 .ai-step-doing { color: var(--ai-fg); font-weight: 600; }
+.ai-suggest { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border: 1px dashed var(--ai-line); border-radius: 8px; padding: 6px 10px; }
+.ai-choices .ai-chosen { border-color: var(--ai-accent); box-shadow: 0 0 0 1px var(--ai-accent); }
+.ai-answered button:not(.ai-chosen) { opacity: 0.55; }
+.ai-panel a.ai-button { display: inline-block; text-decoration: none; border: 1px solid var(--ai-line); border-radius: 6px; padding: 4px 10px; }
+.ai-panel a.ai-button.ai-primary { color: #fff; }

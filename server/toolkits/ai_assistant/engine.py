@@ -76,6 +76,21 @@ CARRY_ON_TEXT = "The limit has reset: carry on where you left off."
 REPORT_STYLE = """After you change something, end your reply with three short parts in plain words: **What changed**, \
 **Try it** (what the person can do to see it), and **Not checked** (anything you couldn't verify). Never say \
 something works, passed or is fixed unless a check showed it."""
+# the assistant may suggest a model better fitted to the work ahead; the person answers with one click
+MODEL_RULE = """If the work ahead clearly calls for a different model than the one you run on, you may suggest a switch by \
+ending your reply with:
+```model
+<the model's name as listed>
+One short sentence, in the person's terms, on why this work needs it.
+```
+Suggest only when the mismatch is clear and will last several turns, at most once per task; if they decline, don't raise \
+it again in this conversation unless they ask."""
+# a change to the app itself isn't the assistant's to make: it hands the request on, and the panel shows a button
+APP_REQUEST_RULE = """You can't change the app itself (how it looks or works). When the person asks for such a change, say \
+so briefly and end your reply with a block the panel turns into a button that opens the coding assistant with the request filled in:
+```app-request
+The change they want, in one or two plain sentences, with enough context to act on.
+```"""
 EXTRAS = "extras"              # the name of the in-process tool server that offers an app's extra tools to Claude
 
 
@@ -468,7 +483,8 @@ class Conversation:
             # servers), so a context that has any is loaded without them.
             setting_sources=[] if runs_commands(a.workdir()) else list(a.setting_sources),
             system_prompt={"type": "preset", "preset": "claude_code", "append": "\n\n".join(
-                [a.prompt(self)] + ([CHOICES_RULE] if "choices" in a.features else []) + a.report_text())},
+                [a.prompt(self)] + ([CHOICES_RULE] if "choices" in a.features else []) + a.report_text()
+                + a.persona_text())},
             allowed_tools=list(a.policy.allowed_tools),
             disallowed_tools=[*a.disallowed, *([] if "files" in a.features else ("Read", "Glob", "Grep", "Edit", "Write")),
                               *([] if "team" in a.features else ("Agent", "Task", "Skill"))],
@@ -610,7 +626,7 @@ class Conversation:
         if "files" in a.features:
             system += f" You may look at the files in {root} when the material doesn't say enough."
         system = "\n\n".join(p for p in (system, a.prompt(self), CHOICES_RULE if "choices" in a.features else "",
-                                         *a.report_text(), team.rules(root), team.introduce(crew)) if p)
+                                         *a.report_text(), *a.persona_text(), team.rules(root), team.introduce(crew)) if p)
         message = "\n\n".join([*self._remembered(), *self.notes, *a.news(self),
                                *([self.context] if self.context else []), text])
         answer = lambda name, inp: self._team_call(crew, provider, root, gate, tools, name, inp)
@@ -838,7 +854,8 @@ class Assistant:
                  provider_factory=None, news=None, features=FEATURES, extra_tools=(), memory=None, trace=None,
                  on_edit=None, after_turn=None, before_request=None, on_usage=None, guard_secrets=True,
                  secret_patterns=(), report_style=False, carry_on=False, allowance=None, place=None,
-                 watch=None, validate=None):
+                 watch=None, validate=None, suggest_models=False, app_requests=False,
+                 name_note=False):
         self.app, self.workdir, self.records, self.policy, self.prompt = app_id, workdir, records, policy, prompt
         self.name = name
         self.modes = modes or {"chat": "Conversation"}
@@ -847,6 +864,7 @@ class Assistant:
         self.budget_for = budget_for or (lambda mode: None)
         self.place = place
         self.describe = describe or (lambda name, inp: describe_tool(name, inp, place))
+        self.suggest_models, self.app_requests, self.name_note = suggest_models, app_requests, name_note
         self.carry_on, self.allowance, self.watch, self.validate = carry_on, allowance, watch, validate
         self.setting_sources, self.disallowed = setting_sources, disallowed
         self.client_factory = client_factory
@@ -887,6 +905,18 @@ class Assistant:
         """An extra tool's own name (Claude calls it mcp__extras__<name>); any other tool's name is as it came."""
         prefix = f"mcp__{EXTRAS}__"
         return tool[len(prefix):] if tool.startswith(prefix) and tool[len(prefix):] in {x.name for x in self.extra_tools} else tool
+
+    def persona_text(self):
+        """The shared house rules every app's assistant follows: its name, model suggestions, app-change requests."""
+        out = []
+        if self.name_note:
+            out.append(f"In this app you are called {self.name}, in every mode, and that is the only name the person sees: "
+                       f"write \"{self.name}\" in replies and logs, and don't mention the company or software behind you.")
+        if self.suggest_models:
+            out.append(MODEL_RULE)
+        if self.app_requests:
+            out.append(APP_REQUEST_RULE)
+        return out
 
     def report_text(self):
         """[the report-style instruction] when the app asked for one (True: the standard words; or its own), else []."""

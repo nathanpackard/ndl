@@ -184,6 +184,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assistant/conversations/{cid}/note": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Tell
+         * @description Tell the assistant something at its next message (e.g. the person declined its suggested model).
+         */
+        post: operations["tell_api_assistant_conversations__cid__note_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assistant/conversations/{cid}/end": {
         parameters: {
             query?: never;
@@ -601,6 +621,17 @@ export interface components {
              */
             team: boolean;
             limit: components["schemas"]["LimitView"];
+            /**
+             * Suggest Models
+             * @description the assistant may suggest a different model (shown as Switch / Stay)
+             * @default false
+             */
+            suggest_models: boolean;
+            /**
+             * Coding Url
+             * @description where an app-change request can be handed on, when the app runs on Bugalug
+             */
+            coding_url: string | null;
             /** @description the usage meter, when the app sets an allowance */
             allowance: components["schemas"]["Meter"] | null;
             /** Conversations */
@@ -652,6 +683,14 @@ export interface components {
             edges: string[][];
             /** Findings */
             findings: components["schemas"]["Finding"][];
+        };
+        /** Told */
+        Told: {
+            /**
+             * Text
+             * @description something the assistant should know at its next message (the person's answer to its suggestion)
+             */
+            text: string;
         };
         /** Turn */
         Turn: {
@@ -967,6 +1006,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Done"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tell_api_assistant_conversations__cid__note_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Told"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

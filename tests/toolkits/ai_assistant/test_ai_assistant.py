@@ -916,3 +916,53 @@ class ReadOnlyQuestion(ExtensionPointsOtherModels):
         self.assertEqual(answer, "done")
         self.assertTrue(model.asked[1][1][-1]["content"][0]["is_error"])
         self.assertFalse((self.root / "x.md").exists())
+
+
+class SharedWays(GrownFromBugalug):
+    """2.8.0: the way WritingBuddy's assistant works, for every app: a fixed-rules file, house rules, model
+    suggestions, app-change requests, the person's answer told back."""
+
+    def test_a_fixed_file_is_never_edited_and_the_assistant_says_what_it_would_change_instead(self):
+        (self.root / "RULES.md").write_text("Be kind.\n")
+        policy = FilesPolicy(root=lambda: self.root, editable=lambda rel, mode: True,
+                             fixed=(("RULES.md", "The rules are yours."), ("locked/", "")), place=lambda rel: f"the {rel}")
+        edit = {"file_path": str(self.root / "RULES.md"), "old_string": "kind", "new_string": "rude"}
+        FakeClient.scripts = [[("tool", "Edit", edit), ("result", 0.0)]]
+        a = Assistant("t", workdir=lambda: self.root, records=Records(lambda: self.root / ".state"), policy=policy,
+                      prompt=lambda c: "", model_for=lambda m: "sonnet", client_factory=FakeClient,
+                      usage_log=lambda: self.home / "usage.jsonl")
+        conv, seen = self.drive(a, "change it", "f1")
+        self.assertEqual((self.root / "RULES.md").read_text(), "Be kind.\n")
+        refused = [e for e in seen if e["type"] == "refused"]
+        self.assertIn("only you change that", refused[0]["text"])
+        (self.root / "locked").mkdir()
+        decision = asyncio.run(policy.decide(conv, "Write", {"file_path": str(self.root / "locked" / "x.md"), "content": "x"}, None))
+        self.assertIn("is fixed", decision.message)
+
+    def test_the_house_rules_are_added_only_when_asked_for(self):
+        self.drive(self.make(), "hi", "s1")
+        plain = FakeClient.made[-1].options["system_prompt"]["append"]
+        for marker in ("called Chef", "```model", "```app-request"):
+            self.assertNotIn(marker, plain)
+        self.drive(self.make(name_note=True, suggest_models=True, app_requests=True), "hi", "s2")
+        text = FakeClient.made[-1].options["system_prompt"]["append"]
+        for marker in ("called Chef", "```model", "```app-request"):
+            self.assertIn(marker, text)
+
+    def test_the_overview_says_what_the_panel_may_offer_and_a_note_reaches_the_assistant(self):
+        app = FastAPI()
+        a = self.make(suggest_models=True, app_requests=True)
+        app.include_router(router(a))
+        with mock.patch.dict(os.environ, {"BUGALUG_CODING_URL": "http://127.0.0.1:8760/coding"}), TestClient(app) as http:
+            o = http.get("/api/assistant").json()
+            self.assertEqual((o["suggest_models"], o["coding_url"]), (True, "http://127.0.0.1:8760/coding"))
+            cid = http.post("/api/assistant/conversations", json={}).json()["id"]
+            self.assertTrue(http.post(f"/api/assistant/conversations/{cid}/note",
+                                      json={"text": "The person declined switching to Opus."}).json()["ok"])
+            self.assertIn("declined switching to Opus", a.conversations[cid].notes[0])
+        self.assertIsNone(TestClient(self.app_without()).get("/api/assistant").json()["coding_url"])
+
+    def app_without(self):
+        app = FastAPI()
+        app.include_router(router(self.make()))
+        return app

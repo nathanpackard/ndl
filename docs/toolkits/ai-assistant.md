@@ -87,6 +87,19 @@ Every hook may be async, and a failing one never breaks the conversation (except
   outside. `validate=fn(conv, files)` returns problems (a string or list) for one more round to fix.
 - `await assistant.ask_readonly(question, root=…)` for one-shot jobs (a summary, a suggestion): looks, never changes.
 
+## One look in every app (2.8)
+
+Every app's assistant looks and works the same, so a person who knows one knows them all. Don't restyle it: set the
+`--ai-*` colors and place the panel. The shared words and behaviour:
+
+- Progress lines "↳ …" in plain words (`place=` names places; never paths or commands unless asked); refusals "↻ …".
+- An edit is a card: "Change to <place>", the word diff, Approve edit / Decline, an optional note; settled as
+  ✓ Approved / ✓ Applied (your settings) / ⏸ Held for your review / ✗ Declined, with Undo while it can be undone.
+- Options come as buttons under the answer; the chosen one stays highlighted; messages sent while it works wait above the box.
+- A usage limit shows a banner (when it resets, paused until then); `carry_on=True` resumes by itself.
+- `suggest_models=True`, `app_requests=True`, `name_note=True` turn on the shared house rules (model suggestion, hand-off of
+  app changes, one name); `FilesPolicy(fixed=…)` protects the app's own rules file.
+
 ## Models and privacy
 
 The person picks: their Claude login (the owner only, when they've turned it on), Anthropic, Google or OpenAI

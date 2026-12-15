@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type Action, instructions, parseChoices, parseReply } from "./actions";
+import { type Action, instructions, parseBlocks, parseChoices, parseReply } from "./actions";
 import { History, LEARN, lessonIn, Lesson, Told, Guidance } from "./extras";
 import { type AssistantEvent, assistantClient, type ConversationView, follow, type Model, type Overview, problem, type QueueItem, type Team } from "./client";
 import "./assistant.css";
@@ -65,6 +65,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
+  const declined = useRef(new Set<string>()); // models the person said no to: not offered again in this conversation
   const following = useRef<AbortController | null>(null);
   const shown = useRef(cid); // the conversation now showing, for what arrives later
   const end = useRef<HTMLDivElement>(null);
@@ -287,8 +288,9 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
       {info && !info.available && <p className="ai-banner">The assistant can't start here (its AI isn't set up).</p>}
       {limit && limit.state !== "ok" && (
         <p className={`ai-banner ai-${limit.state}`} role="status">
-          {limit.message}
-          {limit.resets_at ? ` It resets ${new Date(limit.resets_at * 1000).toLocaleString()}.` : ""}
+          {limit.state === "warning" ? "⚠ " : "⏸ "}{limit.message}
+          {limit.resets_at ? ` Resets at ${new Date(limit.resets_at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.` : ""}
+          {limit.state === "limited" ? ` ${name} is paused until then.` : ""}
         </p>
       )}
       <div className="ai-transcript">
@@ -299,7 +301,8 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
             {t.events.map((e, i) => {
               const ev = e as unknown as AssistantEvent;
               if (ev.type !== "text") return <Event key={i} ev={ev} onAnswer={answer} onUndo={undo} />;
-              const offer = parseChoices(ev.text.replace(/```learned\n[\s\S]*?```/g, "").trim());
+              const blocks = parseBlocks(ev.text.replace(/```learned\n[\s\S]*?```/g, "").trim());
+              const offer = parseChoices(blocks.words);
               const { words, proposals, problems } = parseReply(offer.words, actions);
               return (
                 <div key={i}>
@@ -319,9 +322,23 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
                   {Object.entries(applied).filter(([k]) => k.startsWith(`${n}-${i}-`) && Number(k.split("-")[2]) >= proposals.length)
                     .map(([k, a]) => <div className="ai-card" key={k}><span>{a.summary}</span><em>{a.state}</em></div>)}
                   {problems.map((p) => !Object.keys(applied).some((k) => k.startsWith(`${n}-${i}-`)) && n >= fresh.current && <p className="ai-error" key={p}>{p}</p>)}
-                  {n === turns.length - 1 && !busy && offer.choices.length > 0 && (
-                    <div className="ai-choices">
-                      {offer.choices.map((c) => <button key={c} onClick={() => send(c.replace(/\s*\(recommended\)$/i, ""))}>{c}</button>)}
+                  {blocks.models.map((m) => (
+                    <ModelSuggestion key={m.model} {...m} offered={offered} current={current} settled={n < turns.length - 1 || busy || !!info && !info.suggest_models}
+                      declined={declined.current} onSwitch={(id) => { setModel(id); kept.set(modelKey, id); }}
+                      onStay={(label) => { declined.current.add(m.model.toLowerCase()); if (cid) api.POST("/api/assistant/conversations/{cid}/note", { params: { path: { cid } }, body: { text: `The person declined switching to ${label}: carry on with this model, and don't suggest it again in this conversation unless they ask.` } }); }} />
+                  ))}
+                  {blocks.requests.map((r) => <AppRequest key={r} request={r} url={info?.coding_url ?? null} />)}
+                  {offer.choices.length > 0 && (
+                    <div className={`ai-choices${n < turns.length - 1 ? " ai-answered" : ""}`}>
+                      {offer.choices.map((c) => {
+                        const answer = c.replace(/\s*\(recommended\)$/i, "");
+                        const chosen = turns[n + 1]?.text.trim().toLowerCase() === answer.trim().toLowerCase();
+                        return (
+                          <button key={c} className={chosen ? "ai-chosen" : ""} disabled={n < turns.length - 1 || busy}
+                            title="Send this as your answer (Shift-click to edit it first)"
+                            onClick={(e) => (e.shiftKey ? setDraft(answer) : send(answer))}>{c}</button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -350,7 +367,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
         </button>
       </div>
       {view === "told" && <Told looking={context?.() ?? ""} actions={actions} />}
-      {queue.length > 0 && cid && <Queue api={api} cid={cid} items={queue} onChange={setQueue} />}
+      {queue.length > 0 && cid && <Queue api={api} cid={cid} items={queue} onChange={setQueue} name={name} busy={busy} onStop={stop} />}
       <form
         className="ai-composer"
         onSubmit={(e) => {
@@ -382,17 +399,17 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
 function Event({ ev, onAnswer, onUndo }: { ev: AssistantEvent; onAnswer: (id: string, allow: boolean, note: string) => void; onUndo: (id: string) => void }) {
   switch (ev.type) {
     case "tool":
-      return <div className={`ai-tool${ev.sub ? " ai-sub" : ""}`}>{ev.text}</div>;
+      return <div className={`ai-tool${ev.sub ? " ai-sub" : ""}`}>↳ {ev.text}</div>;
     case "permission":
       return <Permission ev={ev} onAnswer={onAnswer} onUndo={onUndo} />;
     case "refused":
-      return <div className="ai-refused">⛔ {ev.text}</div>;
+      return <div className="ai-refused">↻ {ev.text}</div>;
     case "undo":
-      return <div className="ai-tool">↺ Undid the change to {ev.file}</div>;
+      return <div className="ai-tool">↺ You undid the change to {String(("place" in ev && ev.place) || ev.file)}</div>;
     case "error":
       return <div className="ai-error">⚠ {ev.text}</div>;
     case "limit":
-      return <div className="ai-refused">⏸ {ev.message}</div>;
+      return ev.state === "warning" ? null : <div className="ai-refused">⏸ {ev.message || "Usage limit reached"}</div>;
     case "note":
       return <div className="ai-tool">{ev.text}</div>;
     case "steps":
@@ -411,21 +428,23 @@ function Event({ ev, onAnswer, onUndo }: { ev: AssistantEvent; onAnswer: (id: st
 function Permission({ ev, onAnswer, onUndo }: { ev: Extract<AssistantEvent, { type: "permission" }>; onAnswer: (id: string, allow: boolean, note: string) => void; onUndo: (id: string) => void }) {
   const [note, setNote] = useState("");
   const waiting = !ev.verdict;
-  const label = { approved: "Approved", declined: "Declined", auto: "Applied (your setting)", held: "Held for your review",
-                  "held-approved": "Held, then approved", "held-declined": "Held, then declined" }[ev.verdict ?? "approved"];
+  const label = { approved: "✓ Approved", declined: "✗ Declined", auto: "✓ Applied (your settings)", held: "⏸ Held for your review",
+                  "held-approved": "✓ Held, then approved", "held-declined": "✗ Held, then declined" }[ev.verdict ?? "approved"];
+  const isEdit = !!ev.diff;
   return (
     <div className={`ai-card${waiting ? " ai-waiting" : ""}`}>
       <div className="ai-card-head">
-        <strong>{ev.tool === "Write" ? "Write" : "Change"} {ev.place || ev.file}</strong>
+        <strong>Change to {ev.place || ev.file}</strong>
         {ev.where && <span className="ai-muted"> · {ev.where}</span>}
       </div>
       {/* The diff is made by the server, which escapes the text in it. */}
       {ev.diff && <div className="ai-diff" dangerouslySetInnerHTML={{ __html: ev.diff }} />}
       {waiting ? (
         <div className="ai-row">
-          <input aria-label="Note (optional)" placeholder="A note for the assistant (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <input aria-label="Note (optional)" placeholder="Optional note: why, or what instead…" value={note} onChange={(e) => setNote(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && onAnswer(ev.id, false, note)} />
           <button className="ai-primary" onClick={() => onAnswer(ev.id, true, note)}>
-            Approve
+            {isEdit ? "Approve edit" : "Allow"}
           </button>
           <button onClick={() => onAnswer(ev.id, false, note)}>Decline</button>
         </div>
@@ -446,7 +465,7 @@ function Permission({ ev, onAnswer, onUndo }: { ev: Extract<AssistantEvent, { ty
   );
 }
 
-function Queue({ api, cid, items, onChange }: { api: Api; cid: string; items: QueueItem[]; onChange: (q: QueueItem[]) => void }) {
+function Queue({ api, cid, items, onChange, name, busy, onStop }: { api: Api; cid: string; items: QueueItem[]; onChange: (q: QueueItem[]) => void; name: string; busy: boolean; onStop: () => void }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [text, setText] = useState("");
   const path = (qid: string) => ({ params: { path: { cid, qid } } });
@@ -463,7 +482,10 @@ function Queue({ api, cid, items, onChange }: { api: Api; cid: string; items: Qu
   };
   return (
     <div className="ai-queue" aria-label="Waiting to send">
-      <div className="ai-muted">Waiting to send, together, when this turn ends:</div>
+      <div className="ai-row">
+        <span className="ai-muted">⏳ {items.length === 1 ? "1 message" : `${items.length} messages`} waiting{busy ? `: sent ${items.length > 1 ? "together " : ""}when ${name} finishes` : ""}</span>
+        {busy && <button className="ai-link" title={`Stop ${name}'s turn; what's waiting is sent straight after`} onClick={onStop}>Stop &amp; send now</button>}
+      </div>
       <ol>
         {items.map((q, n) =>
           editing === q.id ? (
@@ -541,6 +563,51 @@ function TeamView({ team, name }: { team: Team; name: string }) {
           <ul>{team.findings.map((f, i) => <li key={i}>{named(f.subject)}: {f.message}</li>)}</ul>
         </>
       )}
+    </div>
+  );
+}
+
+const LISTED = (m: Model) => `${m.id} ${m.label}`.toLowerCase();
+
+/** The assistant suggests another model: one click to switch (from the next message) or to stay. */
+function ModelSuggestion({ model, why, offered, current, settled, declined, onSwitch, onStay }: {
+  model: string; why: string; offered: Model[]; current?: Model; settled: boolean; declined: Set<string>;
+  onSwitch: (id: string) => void; onStay: (label: string) => void;
+}) {
+  const [choice, setChoice] = useState<"" | "switched" | "stayed">("");
+  const wanted = model.toLowerCase();
+  const target = offered.find((m) => LISTED(m).includes(wanted));
+  if (!target || target.id === current?.id) return null;
+  const label = target.label.replace(/\s*\(.*\)$/, "");
+  const kept = current?.label.replace(/\s*\(.*\)$/, "") ?? "this model";
+  const idle = choice === "" && !settled && !declined.has(wanted);
+  return (
+    <div className="ai-suggest">
+      <span>💡 Suggests {label} for this{why ? `: ${why}` : ""}</span>
+      {idle ? (
+        <span className="ai-row">
+          <button className="ai-primary" onClick={() => { onSwitch(target.id); setChoice("switched"); }}>Switch to {label}</button>
+          <button onClick={() => { onStay(label); setChoice("stayed"); }}>Stay on {kept}</button>
+        </span>
+      ) : (
+        choice && <span className="ai-muted"> · {choice === "switched" ? `Switched to ${label} (from your next message)` : `Staying on ${kept}`}</span>
+      )}
+    </div>
+  );
+}
+
+/** A change to the app itself isn't the assistant's to make: a button hands the request on to the coding assistant. */
+function AppRequest({ request, url }: { request: string; url: string | null }) {
+  if (!url) return <p className="ai-tool">🔧 App changes are made in Bugalug's coding assistant. The request: {request}</p>;
+  const href = `${url}${url.includes("?") ? "&" : "?"}prompt=${encodeURIComponent(request)}`;
+  return (
+    <div className="ai-choices">
+      <a className="ai-button ai-primary" href={href} target="_blank" rel="noopener noreferrer" title={request}
+        onClick={(e) => {
+          if (window.parent === window) return;  // shown inside the coding assistant's preview: hand it over right there
+          e.preventDefault();
+          window.parent.postMessage({ type: "bugalug:prompt", text: request }, new URL(url).origin);
+        }}>🔧 Ask the coding assistant to make this change</a>
     </div>
   );
 }
