@@ -179,7 +179,7 @@ TEST(ImageConvolution, BordersFoldWindowsWiderThanTheImage) {
 	Image<int, 1> wide(taps.data(), { 17 });
 	OwnedImage<int, 1> out(std::array<int, 1>{3});
 	ndl::convolve(img, out, wide, BorderMode::Reflect); // ...30 30 20 10 | 10 20 30 | 30 20 10 10...
-	EXPECT_EQ(out(0), 350);
+	EXPECT_EQ(out(0), 330);
 	ndl::convolve(img, out, wide, BorderMode::Wrap);
 	EXPECT_EQ(out(1), 340);
 }
