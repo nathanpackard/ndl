@@ -112,6 +112,24 @@ mode, `carry_on`, model suggestions and the cost cap for modes in `unattended_mo
 `feedback=True` lets the assistant log a short note about a toolkit or Bugalug (`send_feedback`); it stays on this computer
 (`~/.bugalug/feedback.jsonl`, read with `bugalug feedback`). Turn it on in every app so the standard improves from all of them.
 
+## Questions as cards (2.11)
+
+When the assistant asks with AskUserQuestion, the engine records a `question` event (cards of 2 to 6 options, never more than
+4 questions) and tells the turn to stop and wait; the panel's `QuestionCard` answers with one click (or Send for several).
+Nothing for an app to set up.
+
+## Documents the app names (2.12)
+
+`documents={"style": ("Style guide", "docs/style-guide.md")}` (or `{"style": "docs/style-guide.md"}`) lists files the assistant
+works from. They show under Guidance, the person edits them there, and the assistant is told they exist. The toolkit never
+decides what they say: a book's philosophy, a film's story bible, an app's rules are the app's own.
+
+## The team view (2.13)
+
+Helpers and skills are files in the context (`.claude/agents`, `.claude/skills`); the panel's Team view draws how they connect,
+lists what looks wrong with advice and a one-click request for the assistant, takes a pasted skill (checked before saved) and
+edits a helper from a form. Checks that are about one app's content (a book's comments, say) belong in that app, not here.
+
 ## Models and privacy
 
 The person picks: their Claude login (the owner only, when they've turned it on), Anthropic, Google or OpenAI

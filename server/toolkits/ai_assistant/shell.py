@@ -118,9 +118,10 @@ COMMAND_HINTS = [
 GIT_WRITES = ("add", "commit", "push", "stash", "reset", "checkout")
 
 
-def command_hint(cmd, why="", extra=()):
+def command_hint(cmd, why="", extra=(), saves="the app saves changes itself."):
     """The allowed way to do what a refused command was for, as a sentence with a trailing space ("" when there's no
-    better way to name). `extra` is [(names, hint)] from the app, tried before the standard ones."""
+    better way to name). `extra` is [(names, hint)] from the app, tried before the standard ones; `saves` says who
+    saves a change (git writes are never the assistant's)."""
     if "expands" in why or "'<'" in why or "redirect" in why:
         return "Write it without $, backticks, redirections or heredocs. "
     words = cmd.strip().split()
@@ -129,7 +130,7 @@ def command_hint(cmd, why="", extra=()):
         words = [refused.group(1)]
     elif re.match(rf"git ({'|'.join(GIT_WRITES)})\b", why or "") or (
             len(words) > 1 and words[0] == "git" and words[1] in GIT_WRITES):
-        return "Don't commit or move branches: the app saves changes itself. "
+        return f"Don't commit or move branches: {saves} "
     first = os.path.basename(words[0]) if words else ""
     for names, hint in [*extra, *COMMAND_HINTS]:
         if any(first == n or (first.startswith(n) and first[len(n):].replace(".", "").isdigit()) for n in names):

@@ -27,7 +27,7 @@ class FakeClient:
     made = []
 
     def __init__(self, options):
-        self.options, self.queries, self.models = options, [], []
+        self.options, self.queries, self.models, self.denials = options, [], [], []
         FakeClient.made.append(self)
 
     async def connect(self):
@@ -62,6 +62,8 @@ class FakeClient:
                 ctx = SimpleNamespace(tool_use_id=tid, agent_id=None)
                 result = await self.options["can_use_tool"](name, inp, ctx)
                 ok = isinstance(result, PermissionResultAllow)
+                if not ok:
+                    self.denials.append(getattr(result, "message", ""))
                 if ok and name in ("Edit", "Write"):
                     p = Path(inp["file_path"])
                     if name == "Write":
@@ -806,8 +808,11 @@ class GrownFromTheApps(GrownFromBugalug):
         todos = {"todos": [{"content": "Read it", "status": "completed", "activeForm": "Reading it"},
                            {"content": "Fix it", "status": "in_progress", "activeForm": "Fixing it"},
                            {"content": "Check it", "status": "pending", "activeForm": "Checking it"}]}
-        self.assertEqual(plan_steps(todos), [{"text": "Read it", "state": "done"}, {"text": "Fixing it", "state": "doing"},
-                                             {"text": "Check it", "state": "todo"}])
+        self.assertEqual(plan_steps(todos), [{"text": "Read it", "now": "Reading it", "state": "done"},
+                                             {"text": "Fix it", "now": "Fixing it", "state": "doing"},
+                                             {"text": "Check it", "now": "Checking it", "state": "todo"}])
+        self.assertEqual(plan_steps(None), [])
+        self.assertEqual([s["text"] for s in plan_steps({"todos": [{"status": "pending"}, {"content": "odd", "status": "weird"}]})], ["odd"])
         FakeClient.scripts = [[("tool", "TodoWrite", todos), ("result", 0.0)]]
         conv, seen = self.drive(self.make(), "plan it")
         steps = [e for e in seen if e["type"] == "steps"]
@@ -1101,3 +1106,167 @@ class Feedback(GrownFromBugalug):
             tool.handler(None, {"about": "nonsense", "what": "x" * 5000})
             line = json.loads((self.home / "b2" / "feedback.jsonl").read_text())
         self.assertEqual((line["about"], len(line["what"])), ("toolkit", feedback.MAX_CHARS))
+
+
+class QuestionsForThePerson(GrownFromBugalug):
+    """2.11.0: the assistant's AskUserQuestion becomes a card to click (Bugalug's coding assistant's, in every app)."""
+
+    def test_a_question_is_a_card_recorded_and_the_turn_is_told_to_wait(self):
+        a = self.make()
+        FakeClient.scripts = [[("tool", "AskUserQuestion", {"questions": [
+            {"question": "Which one?", "header": "Pick", "options": [{"label": "A", "description": "first"}, {"label": "B"}]},
+            {"question": "no options"}, {"question": "one", "options": [{"label": "only"}]}]}), ("text", "Waiting."), ("result", 0.0)]]
+        conv, seen = self.drive(a, "help me choose", "q1")
+        cards = [e for e in seen if e["type"] == "question"]
+        self.assertEqual(len(cards), 1)
+        self.assertEqual([q["question"] for q in cards[0]["questions"]], ["Which one?"])
+        self.assertEqual([o["label"] for o in cards[0]["questions"][0]["options"]], ["A", "B"])
+        self.assertIn("question", [e["type"] for e in conv.record["turns"][-1]["events"]])  # kept with the conversation
+        self.assertIn("end your turn", FakeClient.made[-1].denials[-1])
+
+    def test_odd_input_is_cut_down(self):
+        from server.toolkits.ai_assistant.questions import question_cards
+        self.assertEqual(question_cards(None), [])
+        many = {"questions": [{"question": "q" * 900, "header": "h" * 99, "multiSelect": 1,
+                               "options": [{"label": str(i), "description": "d" * 900} for i in range(9)]}] * 6}
+        cards = question_cards(many)
+        self.assertEqual(len(cards), 4)
+        self.assertEqual((len(cards[0]["question"]), len(cards[0]["header"]), len(cards[0]["options"]),
+                          len(cards[0]["options"][0]["description"]), cards[0]["multiSelect"]), (300, 24, 6, 300, True))
+
+
+class DocumentsTheAppNames(GrownFromBugalug):
+    """2.12.0: the documents an app's assistant works from (a philosophy, a style guide, …), named by the app."""
+
+    def client(self, a):
+        app = FastAPI()
+        app.include_router(router(a))
+        return TestClient(app)
+
+    def docs(self):
+        return {"philosophy": ("Philosophy notes", "docs/philosophy-notes.md"), "style": "docs/style-guide.md"}
+
+    def test_listed_changed_and_told_to_the_assistant(self):
+        a = self.make(documents=self.docs())
+        root = a.workdir()
+        (root / "docs").mkdir(exist_ok=True)
+        (root / "docs/style-guide.md").write_text("Short sentences.\n")
+        from server.toolkits.ai_assistant import documents
+        listed = documents.listing(root, a.documents)
+        self.assertEqual([(d["name"], d["label"], d["exists"]) for d in listed], [("philosophy", "Philosophy notes", False), ("style", "Style", True)])
+        documents.save(root, a.documents, "philosophy", "Be kind.")
+        self.assertEqual((root / "docs/philosophy-notes.md").read_text(), "Be kind.\n")
+        told = "\n".join(a.persona_text())
+        self.assertIn("Philosophy notes (docs/philosophy-notes.md)", told)
+        self.assertIn("(docs/style-guide.md)", told)
+        self.assertEqual(self.make().persona_text(), [])  # an app that names none says nothing
+
+    def test_only_the_named_documents_and_only_inside_the_context(self):
+        from server.toolkits.ai_assistant import documents
+        a = self.make(documents={"bad": "../outside.md", "ok": "ok.md"})
+        root = a.workdir()
+        self.assertEqual([d["name"] for d in documents.listing(root, a.documents)], ["ok"])
+        for name in ("bad", "other"):
+            with self.assertRaises(ValueError):
+                documents.save(root, a.documents, name, "x")
+        self.assertFalse((root.parent / "outside.md").exists())
+        with self.assertRaises(ValueError):
+            documents.save(root, a.documents, "ok", "x" * (documents.LIMIT + 1))
+
+    def test_over_http_through_the_guidance_files(self):
+        a = self.make(documents=self.docs())
+        client = self.client(a)
+        r = client.put("/api/assistant/documents", json={"name": "style", "text": "Plain words."})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual({d["name"]: d["text"] for d in r.json()["documents"]}["style"], "Plain words.\n")
+        self.assertEqual(client.get("/api/assistant/guidance").json()["documents"][0]["name"], "philosophy")
+        self.assertEqual(client.put("/api/assistant/documents", json={"name": "nope", "text": "x"}).status_code, 400)
+
+
+class TeamFromWritingBuddy(GrownFromBugalug):
+    """2.13.0: the team's graph in columns with broken links shown, findings that say what to do, skills pasted in, and a
+    helper's settings changed from a form."""
+
+    def team_files(self, root):
+        (root / ".claude/agents").mkdir(parents=True, exist_ok=True)
+        (root / ".claude/skills/check-terms").mkdir(parents=True, exist_ok=True)
+        (root / ".claude/agents/editor.md").write_text(
+            "---\nname: editor\ndescription: Edits prose\ntools: Read, Edit, mcp__x__y\nskills: check-terms, ghost\nmodel: sonnet\n---\nEdit gently.\n")
+        (root / ".claude/skills/check-terms/SKILL.md").write_text("---\nname: check-terms\ndescription: Checks terms\n---\nCheck them.\n")
+
+    def client(self, a):
+        app = FastAPI()
+        app.include_router(router(a))
+        return TestClient(app)
+
+    def test_the_graph_has_columns_and_shows_a_broken_link(self):
+        a = self.make()
+        self.team_files(a.workdir())
+        from server.toolkits.ai_assistant import team
+        found = team.load(a.workdir())
+        g = team.graph(found, "Chef")
+        by = {n["id"]: n for n in g["nodes"]}
+        self.assertEqual([by[i]["layer"] for i in ("assistant", "agent:editor", "skill:check-terms")], [0, 1, 2])
+        self.assertEqual((by["skill:ghost"]["kind"], by["skill:ghost"]["layer"]), ("missing", 2))
+        self.assertIn(["agent:editor", "skill:ghost"], g["edges"])
+        self.assertEqual(by["skill:check-terms"]["used"], 1)
+
+    def test_findings_say_what_to_do_and_give_a_request_for_the_assistant(self):
+        a = self.make()
+        self.team_files(a.workdir())
+        from server.toolkits.ai_assistant import team
+        problems = [f for f in team.health(team.load(a.workdir())) if "ghost" in f["message"]]
+        self.assertEqual(len(problems), 1)
+        self.assertIn("ghost", problems[0]["fix"])
+        self.assertTrue(problems[0]["advice"])
+        self.assertTrue(all(f["advice"] and f["fix"] for f in team.health(team.load(a.workdir()))))
+
+    def test_a_pasted_skill_is_checked_then_saved_and_never_replaces_without_leave(self):
+        a = self.make()
+        root = a.workdir()
+        from server.toolkits.ai_assistant import team
+        good = "---\nname: tidy-up\ndescription: Tidies a file when asked\n---\nDo it.\n"
+        for text, why in (("", "empty"), ("no header", "header"), ("---\nname: Bad Name\ndescription: x\n---\nhi", "lowercase"),
+                          ("---\nname: ok\n---\nhi", "description"), ("---\nname: ok\ndescription: d\n---\n", "instructions"),
+                          ("---\nname: ok\ndescription: " + "d" * 1025 + "\n---\nhi", "1024")):
+            r = team.import_skill(root, text)
+            self.assertFalse(r["ok"], why)
+            self.assertIn(why, r["error"].lower() if why != "empty" else r["error"].lower() + "empty")
+        dry = team.import_skill(root, good, dry=True)
+        self.assertEqual((dry["ok"], dry["name"], dry["lines"]), (True, "tidy-up", 1))
+        self.assertFalse((root / ".claude/skills/tidy-up").exists())
+        self.assertTrue(team.import_skill(root, good)["ok"])
+        again = team.import_skill(root, good)
+        self.assertEqual((again["ok"], again["exists"]), (False, True))
+        self.assertTrue(team.import_skill(root, good, overwrite=True)["ok"])
+
+    def test_a_helper_s_settings_keep_the_rest_of_its_file(self):
+        a = self.make()
+        root = a.workdir()
+        self.team_files(root)
+        from server.toolkits.ai_assistant import team
+        team.set_helper(root, "editor", "Edits prose gently and checks terms", ["Read", "Grep"], ["check-terms"])
+        text = (root / ".claude/agents/editor.md").read_text()
+        self.assertIn("description: Edits prose gently and checks terms", text)
+        self.assertIn("tools: Read, Grep, mcp__x__y", text)      # the connection it had is kept
+        self.assertIn("skills: check-terms\n", text)
+        self.assertIn("model: sonnet", text)
+        self.assertTrue(text.endswith("Edit gently.\n"))
+        for bad, why in ((dict(description="short", tools=["Read"], skills=[]), "sentence"),
+                         (dict(description="Edits prose gently", tools=["Bash"], skills=[]), "Unknown tool"),
+                         (dict(description="Edits prose gently", tools=[], skills=[]), "at least one"),
+                         (dict(description="Edits prose gently", tools=["Read"], skills=["nope"]), "no skill"),
+                         (dict(description="Edits prose gently", tools=None, skills=[]), "lose that")):
+            with self.assertRaises(ValueError) as e:
+                team.set_helper(root, "editor", **bad)
+            self.assertIn(why, str(e.exception))
+
+    def test_over_http_and_only_for_apps_with_a_team(self):
+        a = self.make()
+        self.team_files(a.workdir())
+        c = self.client(a)
+        r = c.put("/api/assistant/helpers/editor", json={"description": "Edits prose very gently", "tools": ["Read"], "skills": ["check-terms"]})
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn("ghost", json.dumps(r.json()["findings"]))
+        self.assertEqual(c.put("/api/assistant/helpers/editor", json={"description": "x", "tools": ["Read"], "skills": []}).status_code, 400)
+        self.assertTrue(c.post("/api/assistant/skills/check", json={"text": "---\nname: ok-skill\ndescription: d\n---\nhi", "dry": True}).json()["ok"])

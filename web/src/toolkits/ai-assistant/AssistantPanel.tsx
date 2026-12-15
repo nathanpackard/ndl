@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Action, instructions, parseBlocks, parseChoices, parseReply } from "./actions";
-import { AiSettings, History, LEARN, lessonIn, Lesson, Told, Guidance } from "./extras";
+import { AiSettings, History, LEARN, lessonIn, Lesson, QuestionCard, Told, Guidance, TeamView } from "./extras";
 import { type AssistantEvent, assistantClient, type ConversationView, follow, type Model, type Overview, problem, type QueueItem, type Team } from "./client";
 import "./assistant.css";
 
@@ -287,7 +287,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
         </header>
       )}
       {current?.sends_to && <p className="ai-muted ai-small">What you discuss here is sent to {current.sends_to}.</p>}
-      {team && <TeamView team={team} name={name} />}
+      {team && <TeamView api={api} team={team} name={name} onTeam={setTeam} onAsk={(text) => { setDraft(text); setTeam(null); }} />}
       {view === "history" && <History past={info?.conversations ?? []} current={cid} onOpen={openConversation} />}
       {view === "settings" && <AiSettings api={api} name={name} />}
       {view === "guidance" && <Guidance api={api} onAsk={(helper) => { setDraft(`Ask ${helper} to `); setView(""); }} />}
@@ -306,6 +306,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
             <div className="ai-you">{t.text}</div>
             {t.events.map((e, i) => {
               const ev = e as unknown as AssistantEvent;
+              if (ev.type === "question") return <QuestionCard key={i} ev={ev} settled={n < turns.length - 1 || busy} onSend={(text) => send(text)} />;
               if (ev.type !== "text") return <Event key={i} ev={ev} onAnswer={answer} onUndo={undo} />;
               const blocks = parseBlocks(ev.text.replace(/```learned\n[\s\S]*?```/g, "").trim());
               const offer = parseChoices(blocks.words);
@@ -422,7 +423,7 @@ function Event({ ev, onAnswer, onUndo }: { ev: AssistantEvent; onAnswer: (id: st
       return (
         <ol className="ai-steps">
           {ev.steps.map((s, i) => (
-            <li key={i} className={`ai-step-${s.state}`}>{s.state === "done" ? "✓" : s.state === "doing" ? "…" : "○"} {s.text}</li>
+            <li key={i} className={`ai-step-${s.state}`}>{s.state === "done" ? "✓" : s.state === "doing" ? "…" : "○"} {s.state === "doing" ? s.now : s.text}</li>
           ))}
         </ol>
       );
@@ -540,35 +541,6 @@ function Queue({ api, cid, items, onChange, name, busy, onStop }: { api: Api; ci
           ),
         )}
       </ol>
-    </div>
-  );
-}
-
-function TeamView({ team, name }: { team: Team; name: string }) {
-  const named = (id: string) => team.nodes.find((n) => n.id === id)?.name ?? name;
-  const list = (title: string, members: Team["agents"]) =>
-    members.length > 0 && (
-      <>
-        <h4>{title}</h4>
-        <ul>{members.map((m) => <li key={m.file}><strong>{m.name}</strong> <span className="ai-muted">{m.description}</span></li>)}</ul>
-      </>
-    );
-  return (
-    <div className="ai-team ai-banner">
-      {list("Helpers", team.agents)}
-      {list("Skills", team.skills)}
-      {team.edges.length > 0 && (
-        <>
-          <h4>How they connect</h4>
-          <ul>{team.edges.map(([a, b]) => <li key={a + b}>{named(a)} → {named(b)}</li>)}</ul>
-        </>
-      )}
-      {team.findings.length > 0 && (
-        <>
-          <h4>Worth a look</h4>
-          <ul>{team.findings.map((f, i) => <li key={i}>{named(f.subject)}: {f.message}</li>)}</ul>
-        </>
-      )}
     </div>
   );
 }

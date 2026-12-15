@@ -2,13 +2,14 @@
 // helpers and skills it works from, and keeping what was learned.
 import { useCallback, useEffect, useState } from "react";
 import { type Action, instructions } from "./actions";
-import { type assistantClient, type ConversationView, type Overview, problem } from "./client";
+import { type assistantClient, type ConversationView, type Overview, problem, type Team } from "./client";
 import type { components } from "./schema";
 
 type Api = ReturnType<typeof assistantClient>;
 type Files = components["schemas"]["GuidanceFiles"];
 type File = components["schemas"]["Guidance"];
 type Kind = File["kind"] & ("rules" | "agent" | "skill");
+type Doc = Files["documents"][number];
 
 export function History({ past, current, onOpen }: { past: Overview["conversations"]; current?: string; onOpen: (id: string) => void }) {
   if (!past.length) return <p className="ai-banner ai-muted">No earlier conversations here yet.</p>;
@@ -54,6 +55,7 @@ const STARTERS: Record<Kind, (name: string) => string> = {
 export function Guidance({ api, onAsk }: { api: Api; onAsk: (helper: string) => void }) {
   const [files, setFiles] = useState<Files | null>(null);
   const [open, setOpen] = useState<{ kind: Kind; name: string; text: string } | null>(null);
+  const [doc, setDoc] = useState<Doc | null>(null);
   const [adding, setAdding] = useState<{ kind: Kind; name: string }>({ kind: "rules", name: "" });
   const [error, setError] = useState("");
 
@@ -74,6 +76,26 @@ export function Guidance({ api, onAsk }: { api: Api; onAsk: (helper: string) => 
     setError("");
   };
 
+  const saveDoc = async (name: string, text: string) => {
+    const { data, error } = await api.PUT("/api/assistant/documents", { body: { name, text } });
+    if (!data) return setError(problem(error));
+    setFiles(data);
+    setDoc(null);
+    setError("");
+  };
+
+  if (doc)
+    return (
+      <div className="ai-banner ai-pane" aria-label="Guidance">
+        <strong>{doc.label}</strong> <span className="ai-muted">{doc.file}</span>
+        <textarea aria-label={`Text of ${doc.label}`} rows={14} value={doc.text} onChange={(e) => setDoc({ ...doc, text: e.target.value })} />
+        <div className="ai-row">
+          <button className="ai-primary" onClick={() => saveDoc(doc.name, doc.text)}>Save</button>
+          <button onClick={() => setDoc(null)}>Cancel</button>
+        </div>
+        {error && <p className="ai-error">{error}</p>}
+      </div>
+    );
   if (open)
     return (
       <div className="ai-banner ai-pane" aria-label="Guidance">
@@ -106,6 +128,18 @@ export function Guidance({ api, onAsk }: { api: Api; onAsk: (helper: string) => 
           </div>
         ) : null;
       })}
+      {!!files?.documents?.length && (
+        <div>
+          <h4>Documents</h4>
+          <ul>
+            {files.documents.map((d) => (
+              <li key={d.name}>
+                <button className="ai-link" onClick={() => setDoc(d)}>{d.label}</button>{!d.exists && <span className="ai-muted"> (not written yet)</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <form
         className="ai-row"
         onSubmit={(e) => {
@@ -238,6 +272,201 @@ export function AiSettings({ api, name }: { api: Api; name: string }) {
       )}
       {flag("suggest_models", `${name} may suggest a different model when the work clearly calls for one (you decide, with one click)`)}
       <span className="ai-row"><button className="ai-primary" onClick={save}>Save settings</button>{saved && <span className="ai-muted">{saved}</span>}</span>
+    </div>
+  );
+}
+
+type Question = Extract<import("./client").AssistantEvent, { type: "question" }>;
+
+// The assistant's questions as a card: click an option (several, then Send, where it allows more than one) or write
+// your own. One question with one choice: that click is the answer. The answer goes as your next message.
+export function QuestionCard({ ev, settled, onSend }: { ev: Question; settled: boolean; onSend: (text: string) => void }) {
+  const qs = ev.questions;
+  const [picked, setPicked] = useState<number[][]>(() => qs.map(() => []));
+  const [other, setOther] = useState<string[]>(() => qs.map(() => ""));
+  const [sent, setSent] = useState(false);
+  const closed = settled || sent;
+  const complete = qs.every((_, i) => picked[i].length > 0 || other[i].trim());
+  const answer = (p = picked, o = other) => {
+    const single = qs.length === 1 && !qs[0].multiSelect && p[0].length === 1 && !o[0].trim();
+    setSent(true);
+    onSend(single ? qs[0].options[p[0][0]].label
+      : "My answers:\n" + qs.map((q, i) => `- ${q.question} ${[...p[i].map((j) => q.options[j].label), ...(o[i].trim() ? [o[i].trim()] : [])].join("; ")}`).join("\n"));
+  };
+  const choose = (i: number, j: number) => {
+    const q = qs[i];
+    const p = picked.map((x, k) => (k !== i ? x : q.multiSelect ? (x.includes(j) ? x.filter((y) => y !== j) : [...x, j]) : [j]));
+    const o = q.multiSelect ? other : other.map((x, k) => (k === i ? "" : x));
+    setPicked(p);
+    setOther(o);
+    if (qs.length === 1 && !q.multiSelect) answer(p, o);
+  };
+  return (
+    <div className={`ai-question${closed ? " ai-answered" : ""}`}>
+      {qs.map((q, i) => (
+        <div key={i} className="ai-q-block">
+          {q.header && <span className="ai-q-chip">{q.header}</span>}
+          <div className="ai-q-ask">{q.question}</div>
+          <div className="ai-choices">
+            {q.options.map((o, j) => (
+              <button key={j} type="button" className={picked[i].includes(j) ? "ai-chosen" : ""} disabled={closed} title={o.description}
+                onClick={() => choose(i, j)}>
+                <b>{o.label}</b>{o.description && <span className="ai-q-why"> {o.description}</span>}
+              </button>
+            ))}
+          </div>
+          <input className="ai-q-other" placeholder="Or your own answer…" aria-label="Your own answer" disabled={closed} value={other[i]}
+            onChange={(e) => { const v = e.target.value; setOther(other.map((x, k) => (k === i ? v : x)));
+              if (!q.multiSelect && v.trim()) setPicked(picked.map((x, k) => (k === i ? [] : x))); }}
+            onKeyDown={(e) => { if (e.key === "Enter" && complete) { e.preventDefault(); answer(); } }} />
+        </div>
+      ))}
+      {!closed && (qs.length > 1 || qs[0].multiSelect || other.some((x) => x.trim())) && (
+        <button type="button" className="ai-send" disabled={!complete} onClick={() => answer()}>Send my answers</button>
+      )}
+      {closed && <span className="ai-muted">{sent ? "Sent." : "Answered."}</span>}
+    </div>
+  );
+}
+
+
+const COLUMNS = ["", "Helpers", "Skills"];
+const TOOL_NAMES = ["Read", "Glob", "Grep", "Edit", "Write", "WebSearch", "WebFetch"];
+
+/** The assistant, its helpers and their skills, in columns; a link to something that isn't there is drawn broken. */
+export function TeamGraph({ team, name }: { team: Team; name: string }) {
+  const rows: Record<number, number> = {};
+  const at = (n: Team["nodes"][number]) => ({ x: 8 + n.layer * 130, y: 8 + (rows[n.layer] = (rows[n.layer] ?? -1) + 1) * 30 });
+  const spots = new Map(team.nodes.map((n) => [n.id, at(n)]));
+  const height = 16 + Math.max(...Object.values(rows), 0) * 30 + 26;
+  const broken = new Set(team.nodes.filter((n) => n.kind === "missing").map((n) => n.id));
+  return (
+    <svg className="ai-graph" role="img" aria-label="How the helpers and skills connect" viewBox={`0 0 400 ${height}`} width="100%">
+      {team.edges.map(([a, b]) => {
+        const from = spots.get(a), to = spots.get(b);
+        return from && to ? <line key={a + b} className={broken.has(b) ? "ai-broken" : ""} x1={from.x + 110} y1={from.y + 11} x2={to.x} y2={to.y + 11} /> : null;
+      })}
+      {team.nodes.map((n) => {
+        const p = spots.get(n.id)!;
+        return (
+          <g key={n.id} className={`ai-node ai-node-${n.kind}`} transform={`translate(${p.x},${p.y})`}>
+            <rect width="110" height="22" rx="4" />
+            <text x="6" y="15">{n.kind === "assistant" ? name : n.name}{n.kind === "missing" ? " ✗" : ""}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+/** Paste a SKILL.md: it is checked first (what it is called, what's wrong), and saved only when the person says. */
+function SkillPaste({ api, onSaved }: { api: Api; onSaved: () => void }) {
+  const [text, setText] = useState("");
+  const [seen, setSeen] = useState<components["schemas"]["SkillChecked"] | null>(null);
+  const [error, setError] = useState("");
+  const go = async (dry: boolean, overwrite = false) => {
+    const { data, error } = await api.POST("/api/assistant/skills/check", { body: { text, dry, overwrite } });
+    if (!data) return setError(problem(error));
+    setError("");
+    setSeen(data);
+    if (data.ok && !dry) { setText(""); setSeen(null); onSaved(); }
+  };
+  return (
+    <details>
+      <summary>Add a skill</summary>
+      <textarea aria-label="The skill's SKILL.md" rows={6} placeholder={"---\nname: check-terms\ndescription: What it does and when to use it\n---\nInstructions…"}
+        value={text} onChange={(e) => { setText(e.target.value); setSeen(null); }} />
+      <div className="ai-row">
+        <button onClick={() => go(true)} disabled={!text.trim()}>Check</button>
+        {seen?.ok && <button className="ai-primary" onClick={() => go(false)}>Save {seen.name}</button>}
+        {seen && !seen.ok && seen.exists && <button onClick={() => go(false, true)}>Replace {seen.name}</button>}
+      </div>
+      {seen?.ok && <p className="ai-muted">{seen.name}: {seen.description} ({seen.lines} lines)</p>}
+      {seen && !seen.ok && <p className="ai-error">{seen.error}</p>}
+      {error && <p className="ai-error">{error}</p>}
+    </details>
+  );
+}
+
+/** A helper's description, the tools it may use and the skills it uses, from a form (never its raw file). */
+function HelperForm({ api, helper, skills, onSaved, onCancel }: { api: Api; helper: Team["agents"][number]; skills: string[];
+                       onSaved: (team: Team) => void; onCancel: () => void }) {
+  const [description, setDescription] = useState(helper.description);
+  const [every, setEvery] = useState(!helper.tools.length);
+  const [tools, setTools] = useState(helper.tools.filter((t) => TOOL_NAMES.includes(t)));
+  const [used, setUsed] = useState(helper.skills);
+  const [error, setError] = useState("");
+  const flip = (list: string[], set: (x: string[]) => void, item: string) => set(list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
+  const save = async () => {
+    const { data, error } = await api.PUT("/api/assistant/helpers/{name}", { params: { path: { name: helper.name } },
+      body: { description, tools: every ? null : tools, skills: used } });
+    if (data) onSaved(data);
+    else setError(problem(error));
+  };
+  return (
+    <div className="ai-pane" aria-label={`Settings of ${helper.name}`}>
+      <strong>{helper.name}</strong>
+      <label>What it is for<textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} /></label>
+      <fieldset>
+        <legend>Tools</legend>
+        <label><input type="checkbox" checked={every} onChange={(e) => setEvery(e.target.checked)} /> Every tool</label>
+        {!every && TOOL_NAMES.map((t) => <label key={t}><input type="checkbox" checked={tools.includes(t)} onChange={() => flip(tools, setTools, t)} /> {t}</label>)}
+      </fieldset>
+      {skills.length > 0 && (
+        <fieldset>
+          <legend>Skills</legend>
+          {skills.map((s) => <label key={s}><input type="checkbox" checked={used.includes(s)} onChange={() => flip(used, setUsed, s)} /> {s}</label>)}
+        </fieldset>
+      )}
+      <div className="ai-row"><button className="ai-primary" onClick={save}>Save</button><button onClick={onCancel}>Cancel</button></div>
+      {error && <p className="ai-error">{error}</p>}
+    </div>
+  );
+}
+
+export function TeamView({ api, team, name, onTeam, onAsk }: { api: Api; team: Team; name: string; onTeam: (team: Team) => void; onAsk: (text: string) => void }) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const named = (id: string) => team.nodes.find((n) => n.id === id)?.name ?? name;
+  const reload = async () => {
+    const { data } = await api.GET("/api/assistant/team");
+    if (data) onTeam(data);
+  };
+  const helper = team.agents.find((a) => a.name === editing);
+  if (helper)
+    return (
+      <div className="ai-team ai-banner">
+        <HelperForm api={api} helper={helper} skills={team.skills.map((s) => s.name)} onSaved={(t) => { onTeam(t); setEditing(null); }} onCancel={() => setEditing(null)} />
+      </div>
+    );
+  return (
+    <div className="ai-team ai-banner">
+      {team.edges.length > 0 && <TeamGraph team={team} name={name} />}
+      <h4>{COLUMNS[1]}</h4>
+      <ul>
+        {team.agents.map((m) => (
+          <li key={m.file}><strong>{m.name}</strong> <span className="ai-muted">{m.description}</span> <button className="ai-link" onClick={() => setEditing(m.name)}>Settings</button></li>
+        ))}
+      </ul>
+      {team.skills.length > 0 && (
+        <>
+          <h4>{COLUMNS[2]}</h4>
+          <ul>{team.skills.map((m) => <li key={m.file}><strong>{m.name}</strong> <span className="ai-muted">{m.description}</span></li>)}</ul>
+        </>
+      )}
+      {team.findings.length > 0 && (
+        <>
+          <h4>Worth a look</h4>
+          <ul>
+            {team.findings.map((f, i) => (
+              <li key={i}>
+                {named(f.subject)}: {f.message} {f.advice && <span className="ai-muted">{f.advice}</span>}{" "}
+                {f.fix && <button className="ai-link" onClick={() => onAsk(f.fix)}>Ask {name} to fix this</button>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <SkillPaste api={api} onSaved={reload} />
     </div>
   );
 }

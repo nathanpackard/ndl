@@ -68,6 +68,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assistant/skills/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Skill
+         * @description Check a pasted SKILL.md and, unless `dry`, save it (a skill that exists is replaced only with `overwrite`).
+         */
+        post: operations["check_skill_api_assistant_skills_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/helpers/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change Helper
+         * @description A helper's description, tools and skills, from a form (the rest of its file is left as it is).
+         */
+        put: operations["change_helper_api_assistant_helpers__name__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assistant/guidance": {
         parameters: {
             query?: never;
@@ -85,6 +125,26 @@ export interface paths {
          * @description The person's own change to one of them.
          */
         put: operations["write_guidance_api_assistant_guidance_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Write Document
+         * @description The person's own change to one of the documents the app named.
+         */
+        put: operations["write_document_api_assistant_documents_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -512,6 +572,29 @@ export interface components {
              */
             note: string;
         };
+        /** Document */
+        Document: {
+            /** Name */
+            name: string;
+            /** Label */
+            label: string;
+            /** File */
+            file: string;
+            /** Text */
+            text: string;
+            /** Exists */
+            exists: boolean;
+        };
+        /** DocumentChange */
+        DocumentChange: {
+            /** Name */
+            name: string;
+            /**
+             * Text
+             * @description empty clears it
+             */
+            text: string;
+        };
         /** Done */
         Done: {
             /**
@@ -533,6 +616,18 @@ export interface components {
             level: string;
             /** Message */
             message: string;
+            /**
+             * Advice
+             * @description what to do about it
+             * @default
+             */
+            advice: string;
+            /**
+             * Fix
+             * @description a request the person can hand to the assistant to put it right
+             * @default
+             */
+            fix: string;
         };
         /** Guidance */
         Guidance: {
@@ -568,6 +663,11 @@ export interface components {
             /** Files */
             files: components["schemas"]["Guidance"][];
             /**
+             * Documents
+             * @description the documents the app named (a philosophy, a style guide, …)
+             */
+            documents: components["schemas"]["Document"][];
+            /**
              * Helpers
              * @description this app uses helpers and skills, so they can be added
              */
@@ -591,6 +691,18 @@ export interface components {
              * @default
              */
             note: string;
+        };
+        /** HelperChange */
+        HelperChange: {
+            /** Description */
+            description: string;
+            /**
+             * Tools
+             * @description which tools it may use (null: every tool)
+             */
+            tools?: string[] | null;
+            /** Skills */
+            skills?: string[];
         };
         /** Lesson */
         Lesson: {
@@ -690,8 +802,23 @@ export interface components {
             id: string;
             /** Name */
             name: string;
-            /** Kind */
+            /**
+             * Kind
+             * @description assistant, agent, skill, or missing (named by a helper, not there)
+             */
             kind: string;
+            /**
+             * Layer
+             * @description its column, left to right: the assistant, helpers, skills
+             * @default 0
+             */
+            layer: number;
+            /**
+             * Used
+             * @description how many point at it
+             * @default 0
+             */
+            used: number;
         };
         /** Order */
         Order: {
@@ -784,6 +911,55 @@ export interface components {
             state: string;
             /** Queue */
             queue: components["schemas"]["QueueItem"][];
+        };
+        /** SkillChecked */
+        SkillChecked: {
+            /** Ok */
+            ok: boolean;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+            /**
+             * Name
+             * @default
+             */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Lines
+             * @default 0
+             */
+            lines: number;
+            /**
+             * Exists
+             * @default false
+             */
+            exists: boolean;
+        };
+        /** SkillText */
+        SkillText: {
+            /**
+             * Text
+             * @description the whole SKILL.md
+             */
+            text: string;
+            /**
+             * Overwrite
+             * @default false
+             */
+            overwrite: boolean;
+            /**
+             * Dry
+             * @description only check it
+             * @default false
+             */
+            dry: boolean;
         };
         /** Team */
         Team: {
@@ -945,6 +1121,74 @@ export interface operations {
             };
         };
     };
+    check_skill_api_assistant_skills_check_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SkillText"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillChecked"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_helper_api_assistant_helpers__name__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HelperChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     read_guidance_api_assistant_guidance_get: {
         parameters: {
             query?: never;
@@ -975,6 +1219,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["GuidanceChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuidanceFiles"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    write_document_api_assistant_documents_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentChange"];
             };
         };
         responses: {

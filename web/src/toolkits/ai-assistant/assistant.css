@@ -65,3 +65,22 @@
 .ai-cats { display: flex; flex-direction: column; gap: 4px; }
 .ai-cat { justify-content: space-between; }
 .ai-settings select, .ai-settings input[type="number"] { font: inherit; color: var(--ai-fg); background: var(--surface, var(--card, var(--bg, Canvas))); border: 1px solid var(--ai-line); border-radius: 6px; padding: 2px 4px; }
+
+.ai-question { margin: 6px 0; padding: 8px; border: 1px solid var(--ai-line, #ddd); border-radius: 8px; }
+.ai-q-block + .ai-q-block { margin-top: 10px; }
+.ai-q-chip { font-size: 0.75em; padding: 1px 6px; border-radius: 8px; background: var(--ai-line, #eee); margin-right: 6px; }
+.ai-q-ask { font-weight: 600; margin: 4px 0; }
+.ai-q-why { color: var(--ai-muted); font-size: 0.9em; }
+.ai-q-other { width: 100%; margin-top: 6px; box-sizing: border-box; }
+.ai-question.ai-answered { opacity: 0.7; }
+
+.ai-graph { margin: 4px 0; max-height: 220px; }
+.ai-graph line { stroke: var(--ai-muted, #888); stroke-width: 1; }
+.ai-graph line.ai-broken { stroke: #c0392b; stroke-dasharray: 4 3; }
+.ai-graph rect { fill: var(--ai-bg, #fff); stroke: var(--ai-line, #ccc); }
+.ai-graph text { font-size: 11px; fill: currentColor; }
+.ai-node-assistant rect { fill: var(--ai-line, #eee); }
+.ai-node-missing rect { stroke: #c0392b; stroke-dasharray: 3 2; }
+.ai-team fieldset { border: 1px solid var(--ai-line, #ddd); margin: 6px 0; }
+.ai-team fieldset label { display: inline-block; margin-right: 10px; }
+.ai-team textarea { width: 100%; box-sizing: border-box; }

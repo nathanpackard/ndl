@@ -28,7 +28,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..app_server import Reply
-from . import models, team
+from . import documents, models, team
 from .allowance import Allowance
 from .changes import Watch
 from .engine import AVAILABLE, Assistant, Conversation, Limit, Records, describe_tool, plan_steps
@@ -38,7 +38,7 @@ from .settings import Settings
 from .policy import EDIT_TOOLS, READ_TOOLS, Allow, Ask, Deny, FilesPolicy, Hold, diff_html_to_text, edit_preview, word_diff_html
 from .shell import command_refusal
 
-VERSION = "2.10.0"
+VERSION = "2.13.0"
 HERE = ("127.0.0.1", "localhost", "::1")
 CONTEXT_HEADER = "x-assistant-context"
 
@@ -80,6 +80,8 @@ class Finding(Reply):
     subject: str
     level: str
     message: str
+    advice: str = Field("", description="what to do about it")
+    fix: str = Field("", description="a request the person can hand to the assistant to put it right")
 
 
 class Guidance(Reply):
@@ -89,8 +91,22 @@ class Guidance(Reply):
     text: str
 
 
+class Document(Reply):
+    name: str
+    label: str
+    file: str
+    text: str
+    exists: bool
+
+
+class DocumentChange(BaseModel):
+    name: str
+    text: str = Field(description="empty clears it")
+
+
 class GuidanceFiles(Reply):
     files: list[Guidance]
+    documents: list[Document] = Field(default_factory=list, description="the documents the app named (a philosophy, a style guide, …)")
     helpers: bool = Field(description="this app uses helpers and skills, so they can be added")
 
 
@@ -107,7 +123,30 @@ class Lesson(BaseModel):
 class Node(Reply):
     id: str
     name: str
-    kind: str
+    kind: str = Field(description="assistant, agent, skill, or missing (named by a helper, not there)")
+    layer: int = Field(0, description="its column, left to right: the assistant, helpers, skills")
+    used: int = Field(0, description="how many point at it")
+
+
+class SkillText(BaseModel):
+    text: str = Field(description="the whole SKILL.md")
+    overwrite: bool = False
+    dry: bool = Field(False, description="only check it")
+
+
+class SkillChecked(Reply):
+    ok: bool
+    error: str = ""
+    name: str = ""
+    description: str = ""
+    lines: int = 0
+    exists: bool = False
+
+
+class HelperChange(BaseModel):
+    description: str
+    tools: Optional[list[str]] = Field(None, description="which tools it may use (null: every tool)")
+    skills: list[str] = Field(default_factory=list)
 
 
 class Team(Reply):
@@ -311,6 +350,30 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
         return Team(agents=found["agents"], skills=found["skills"], findings=team.health(found),
                     **team.graph(found, a.name))
 
+    def must_team(a: Assistant) -> Assistant:
+        if "team" not in a.features:
+            raise HTTPException(404, "This app's assistant doesn't use helpers or skills.")
+        return a
+
+    @r.post("/skills/check", response_model=SkillChecked)
+    def check_skill(skill: SkillText, a: Assistant = Depends(pick)) -> SkillChecked:
+        """Check a pasted SKILL.md and, unless `dry`, save it (a skill that exists is replaced only with `overwrite`)."""
+        must_team(a)
+        try:
+            return SkillChecked(**team.import_skill(a.workdir(), skill.text, skill.overwrite, skill.dry))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @r.put("/helpers/{name}", response_model=Team)
+    def change_helper(name: str, change: HelperChange, a: Assistant = Depends(pick)) -> Team:
+        """A helper's description, tools and skills, from a form (the rest of its file is left as it is)."""
+        must_team(a)
+        try:
+            team.set_helper(a.workdir(), name, change.description, change.tools, change.skills)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return crew(a)
+
     def shaped(a: Assistant) -> Assistant:
         if "guidance" not in a.features:
             raise HTTPException(404, "This app's assistant doesn't have guidance files.")
@@ -318,7 +381,8 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
 
     def listed(a: Assistant) -> GuidanceFiles:
         helpers = "team" in a.features
-        return GuidanceFiles(files=[g for g in team.guidance(a.workdir()) if helpers or g["kind"] == "rules"], helpers=helpers)
+        return GuidanceFiles(files=[g for g in team.guidance(a.workdir()) if helpers or g["kind"] == "rules"], helpers=helpers,
+                             documents=documents.listing(a.workdir(), a.documents))
 
     def keeping(act, a: Assistant) -> GuidanceFiles:
         try:
@@ -339,6 +403,12 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
         if change.kind != "rules" and "team" not in a.features:
             raise HTTPException(400, "This app's assistant doesn't use helpers or skills.")
         return keeping(lambda root: team.save(root, change.kind, change.name, change.text), a)
+
+    @r.put("/documents", response_model=GuidanceFiles)
+    def write_document(change: DocumentChange, a: Assistant = Depends(pick)) -> GuidanceFiles:
+        """The person's own change to one of the documents the app named."""
+        shaped(a)
+        return keeping(lambda root: documents.save(root, a.documents, change.name, change.text), a)
 
     @r.post("/learned", response_model=GuidanceFiles)
     def keep_lesson(lesson: Lesson, a: Assistant = Depends(pick)) -> GuidanceFiles:

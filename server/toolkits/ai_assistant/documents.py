@@ -1,0 +1,59 @@
+"""Documents an app's assistant works from, named by the app (a philosophy, a style guide, a story bible, …).
+
+    Assistant(..., documents={"philosophy": ("Philosophy notes", "docs/philosophy-notes.md"), "style": "docs/style-guide.md"})
+
+Each is one file inside the context. The person reads and changes them in the panel; the assistant is told they exist and
+where, and reads them when a job calls for it. What is in them stays the app's. Standard library only.
+"""
+
+from pathlib import Path
+
+LIMIT = 100_000  # characters kept in one
+
+
+def normalized(documents):
+    """{name: (label, relative path)} from {name: path} or {name: (label, path)}."""
+    out = {}
+    for name, value in (documents or {}).items():
+        label, rel = value if isinstance(value, (tuple, list)) else (str(name).replace("-", " ").replace("_", " ").capitalize(), value)
+        out[str(name)] = (str(label), str(rel))
+    return out
+
+
+def _file(root, rel):
+    root = Path(root).resolve()
+    path = (root / rel).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError("A document has to be inside this context.")
+    return path
+
+
+def listing(root, documents):
+    """[{"name", "label", "file", "text", "exists"}] for each document the app named (missing ones are empty)."""
+    out = []
+    for name, (label, rel) in normalized(documents).items():
+        try:
+            path = _file(root, rel)
+            text = path.read_text(encoding="utf-8", errors="replace")[:LIMIT] if path.is_file() else ""
+            out.append({"name": name, "label": label, "file": rel, "text": text, "exists": path.is_file()})
+        except (ValueError, OSError):
+            continue
+    return out
+
+
+def save(root, documents, name, text):
+    docs = normalized(documents)
+    if name not in docs:
+        raise ValueError(f"There's no document called {name}.")
+    if len(text) > LIMIT:
+        raise ValueError(f"That's longer than the {LIMIT:,} characters kept in a document.")
+    path = _file(root, docs[name][1])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text.rstrip() + "\n" if text.strip() else "", encoding="utf-8")
+
+
+def told(root, documents):
+    """What the assistant is told about them ("" when none exists yet)."""
+    found = [f"{d['label']} ({d['file']})" for d in listing(root, documents) if d["exists"] and d["text"].strip()]
+    return ("The person keeps documents you work from; read the one a job calls for before you start: "
+            + "; ".join(found) + ".") if found else ""

@@ -29,6 +29,8 @@ from types import SimpleNamespace
 from typing import Callable, Optional
 
 from . import guard, hooks, loop, models, ollama, team
+from .questions import TOLD as QUESTION_TOLD, question_cards
+from .steps import plan_steps
 from ..app_server import limits
 from .policy import EDIT_TOOLS, Allow, Ask, Deny, Hold, READ_TOOLS, diff_html_to_text
 from .policy import keep_line_breaks as policy_keep_line_breaks
@@ -71,7 +73,7 @@ FEATURES = ("files", "team", "choices", "guidance")
 PROVIDERS_OF = {"on this computer": ("ollama",), "Claude login": ("claude",), "API keys": ("anthropic", "google", "openai")}
 QUEUE_LIST_THRESHOLD = 3       # more queued messages than this: suggest putting them on the backlog
 BACKGROUND_QUIET_SECONDS = 180  # after background agents finish, how long to wait for the follow-up
-RECORDED = ("text", "tool", "permission", "refused", "edited", "undo", "error", "limit", "note", "steps")
+RECORDED = ("text", "tool", "permission", "refused", "edited", "undo", "error", "limit", "note", "steps", "question")
 CARRY_ON_TEXT = "The limit has reset: carry on where you left off."
 # how it reports after it has changed something (`Assistant(report_style=True)`, or your own words)
 REPORT_STYLE = """After you change something, end your reply with three short parts in plain words: **What changed**, \
@@ -772,6 +774,10 @@ class Conversation:
         a = self.assistant
         name = a.plain_name(name)  # an extra tool comes from Claude as mcp__extras__<name>: the policy knows <name>
         why = a.forbidden(name) or a.secret_refusal(name, inp)
+        if name == "AskUserQuestion" and not why and (cards := question_cards(inp)):  # a card to click, then their answer
+            self.emit({"type": "question", "id": uuid.uuid4().hex[:8], "questions": cards})
+            self.save()
+            return PermissionResultDeny(message=QUESTION_TOLD)
         decision = Deny(why, {"type": "refused", "text": why}) if why else await a.policy.decide(self, name, inp, ctx)
         if isinstance(decision, Allow):
             if name in EDIT_TOOLS:
@@ -864,7 +870,7 @@ class Assistant:
                  on_edit=None, after_turn=None, before_request=None, on_usage=None, guard_secrets=True,
                  secret_patterns=(), report_style=False, carry_on=False, allowance=None, place=None,
                  watch=None, validate=None, suggest_models=False, app_requests=False,
-                 name_note=False, settings=None, claude_login=False, feedback=False):
+                 name_note=False, settings=None, claude_login=False, feedback=False, documents=None):
         self.app, self.workdir, self.records, self.policy, self.prompt = app_id, workdir, records, policy, prompt
         self.name = name
         self.modes = modes or {"chat": "Conversation"}
@@ -889,6 +895,7 @@ class Assistant:
         self.news = (lambda conv: [*own(conv), *watch.news(conv)]) if watch else own
         # the extension points (hooks.py): extra tools, memory, a trace sink, and steps around edits and turns
         self.extra_tools, self.memory, self.trace = tuple(extra_tools), memory, trace
+        self.documents = documents or {}   # what the assistant works from, named by the app (documents.py)
         self.feedback = feedback   # may tell Bugalug what got in its way (feedback.py)
         if feedback:
             from . import feedback as feedback_log
@@ -943,6 +950,10 @@ class Assistant:
         if self.feedback:
             from .feedback import RULE as FEEDBACK_RULE
             out.append(FEEDBACK_RULE)
+        if self.documents:
+            from .documents import told
+            if text := told(self.workdir(), self.documents):
+                out.append(text)
         if self.suggests_models():
             out.append(MODEL_RULE)
         if self.app_requests:
@@ -1187,13 +1198,6 @@ class Assistant:
                                       "tokens": turn.get("tokens", 0), "cost_usd": round(turn["cost"], 6), "kind": "runtime", "payer": "user"}) + "\n")
         except OSError:
             pass  # usage records never break a conversation
-
-
-def plan_steps(inp):
-    """TodoWrite's list as [{"text", "state"}], state being todo, doing or done."""
-    states = {"pending": "todo", "in_progress": "doing", "completed": "done"}
-    return [{"text": str(t.get("activeForm") if t.get("status") == "in_progress" and t.get("activeForm") else t.get("content", "")),
-             "state": states.get(t.get("status"), "todo")} for t in (inp or {}).get("todos", []) if isinstance(t, dict)]
 
 
 def describe_tool(name, inp, place=None):
