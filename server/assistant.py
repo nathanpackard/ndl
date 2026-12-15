@@ -1,13 +1,19 @@
 """The in-app assistant (ai-assistant toolkit): what it's told, and what it may touch.
 
 It works on the folder the person has open in the app: it reads it, and proposes edits they approve.
-With no folder open it has an empty scratch folder and can edit nothing. It never sees the app's code."""
+With no folder open it has a scratch folder holding a copy of ndl's headers, to read, and can edit nothing.
+It never sees the app's code."""
 
+import shutil
 import tempfile
 from pathlib import Path
 
 from server import sandbox
 from server.toolkits.ai_assistant import Assistant, FilesPolicy, Records
+
+ROOT = Path(__file__).resolve().parent.parent
+# the library it explains: what's copied for it to read
+HEADERS = ("image.h", "imageIO.h", "mathHelpers.h", "utility.h", "image", "imageIO", "processing")
 
 PROMPT = """You help a person explore ndl, a header-only C++17 library for N-dimensional image processing
 (views and slicing without copies, convolution, Gaussian blur, morphology, median and percentile filters,
@@ -17,6 +23,27 @@ You can propose the operations listed for you. Each runs only when the person pr
 in the order they press. You see the result's size, value range, printed output and any error with their next
 message, not the picture itself. You can also explain how to do things with ndl in C++. You can't load files
 into the viewer; say so plainly when asked."""
+
+API = """
+
+ndl's headers are in the ndl/ folder of your working folder. Before you write any C++ that uses ndl, or say
+what it can do, Grep the header for the name and Read the lines around it (the /// comments explain the
+parameters). Don't guess a signature. Search, rather than reading a whole header. Which header holds what:
+- image.h, image/core.h: Image<T,DIM> (a view of memory you own): at, view, slice, swap_axes, mirror,
+  arithmetic, min, max, mean
+- image/owned.h: OwnedImage, an image with its own memory
+- image/packed_bit.h: PackedBitImage (1 bit a pixel), pack, unpack
+- image/kernels.h: make_box_kernel, make_cross_kernel; image/border_mode.h: BorderMode
+- processing/convolution.h: convolve, gaussian_blur, downsample, gradient
+- processing/morphology.h: erode, dilate, open and close, median_filter, percentile_filter, threshold,
+  otsu_threshold, invert
+- processing/fft.h: fftn, ifftn, fftshift
+- processing/distance_transform.h, summed_area_table.h (box_blur), histogram.h, interpolation.h, sampling.h,
+  fit.h, matrix.h
+- processing/projection.h: forward_project, back_project (CT)
+- processing/optical_flow.h, feature_detection.h: motion and keypoints
+- processing/channels.h, visualize.h: color channels, color maps, plots and arrows
+- imageIO.h: load_dicom, load_nrrd, load_raw, save, save_raw; imageIO/video_io.h: video"""
 
 PYTHON = """
 
@@ -38,8 +65,22 @@ def editable(rel):
     return not any(part.startswith(".") for part in Path(rel).parts)
 
 
+def copy_headers(folder):
+    """ndl's headers into folder/ndl/, laid out as in the library so their #includes still make sense."""
+    for name in HEADERS:
+        source, target = ROOT / name, folder / "ndl" / name
+        if source.is_dir():
+            shutil.copytree(source, target, ignore=lambda at, names: [
+                n for n in names if not (n.endswith(".h") or (Path(at) / n).is_dir())])
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(source, target)
+
+
 def make_assistant(context):
     folder = Path(context) if context else Path(tempfile.mkdtemp(prefix="ndl-assistant-"))
+    if not context:  # nothing is ever added to a folder of the person's
+        copy_headers(folder)
     return Assistant(
         "ndl",
         name="Assistant",
@@ -52,7 +93,7 @@ def make_assistant(context):
             allowed_tools=("TodoWrite", "Agent", "Task", "Skill"),
             noun="folder",
         ),
-        prompt=lambda conv: PROMPT + (PYTHON if sandbox.missing() is None else
+        prompt=lambda conv: PROMPT + ("" if context else API) + (PYTHON if sandbox.missing() is None else
                                        f"\nYou can't run other code here: {sandbox.missing()}. Say so when asked."),
         providers=("ollama", "claude", "anthropic", "google", "openai"),
         preferred=("claude:", "anthropic:", "google:", "openai:", "ollama:"),

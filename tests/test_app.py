@@ -1,5 +1,6 @@
 """The ndl web app serves its page, its sample, ndl's viewer and the assistant."""
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,7 +8,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from server.app import make_app
-from server.assistant import editable, make_assistant
+from server.assistant import API, editable, make_assistant
 
 
 class App(unittest.TestCase):
@@ -50,6 +51,22 @@ class AssistantLimits(unittest.TestCase):
         assistant = make_assistant(folder)
         self.assertTrue(assistant.policy.editable("notes.md", "chat"))
         self.assertEqual(assistant.workdir(), folder)
+
+    def test_it_can_read_the_headers_its_prompt_names(self):
+        assistant = make_assistant(None)
+        headers = assistant.workdir() / "ndl"
+        named = set(re.findall(r"(?:image|imageIO|processing)(?:/\w+)?\.h\b", API))
+        self.assertIn("processing/morphology.h", named)
+        for rel in named:
+            self.assertTrue((headers / rel).is_file(), rel)
+        self.assertIn("void gaussian_blur", (headers / "processing" / "convolution.h").read_text())
+        self.assertIn(API, assistant.prompt(None))
+
+    def test_nothing_is_added_to_an_open_folder(self):
+        folder = Path(tempfile.mkdtemp())
+        assistant = make_assistant(folder)
+        self.assertEqual(list(folder.iterdir()), [])
+        self.assertNotIn(API, assistant.prompt(None))
 
     def test_no_web_access(self):
         allowed = make_assistant(None).policy.allowed_tools
