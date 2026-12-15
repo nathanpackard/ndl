@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <sstream>
 #include <iostream>
+#include <fstream>
 
 #include <ndl/image.h>
 #include <ndl/imageIO.h>
@@ -193,6 +194,8 @@ TEST(ImageIO, TestImages) {
 TEST(ImageIO, BmpFileIsBlueFirstAndTheImageRedFirst) {
 	std::vector<uint8_t> rgb{ 10, 20, 30, 40, 50, 60 }; // two pixels
 	Image<uint8_t, 3> img(rgb.data(), { 3, 2, 1 });
+	std::string outputFolder = NDL_TEST_OUTPUT_DIR;
+	std::filesystem::create_directories(outputFolder);
 	std::string path = outputFolder + "/ndl_bmp_order_test.bmp";
 	image_io::save(img, path);
 

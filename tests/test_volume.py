@@ -129,15 +129,24 @@ class Portal(unittest.TestCase):
                 self.load(f"a.{kind}", self.export(kind))
                 np.testing.assert_array_equal(self.volume(), a, kind)
 
-    @unittest.skipIf(shutil.which("ffmpeg") is None, "ffmpeg isn't installed")
     def test_jpeg_gray_and_color(self):
-        for pixels, source, shape in (("gray", "color=c=0x808080", [24, 32]), ("yuvj420p", "color=c=red", [24, 32, 3])):
-            with tempfile.TemporaryDirectory() as folder:
-                out = Path(folder) / "a.jpg"
-                subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"{source}:s=32x24", "-frames:v", "1",
-                                "-pix_fmt", pixels, str(out)], check=True)
-                info = self.load("a.jpg", out.read_bytes())
-            self.assertEqual(info["shape"], shape)
+        def table(kind):  # one code of one bit, for the symbol 0
+            return b"\xff\xc4\x00\x14" + bytes([kind]) + b"\x01" + bytes(15) + b"\x00"
+
+        # a 1-component (gray) 8x8 JPEG, flat mid-gray, written out by hand
+        gray = b"".join([b"\xff\xd8", b"\xff\xdb\x00\x43\x00" + b"\x01" * 64,
+                         b"\xff\xc0\x00\x0b\x08\x00\x08\x00\x08\x01\x01\x11\x00", table(0x00), table(0x10),
+                         b"\xff\xda\x00\x08\x01\x01\x00\x00\x3f\x00", b"\x3f", b"\xff\xd9"])
+        info = self.load("gray.jpg", gray)
+        self.assertEqual(info["shape"], [8, 8])
+        self.assertEqual(set(self.volume().ravel()), {128})
+        if shutil.which("ffmpeg") is None:
+            return
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "red.jpg"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=32x24", "-frames:v", "1", str(out)], check=True)
+            info = self.load("red.jpg", out.read_bytes())
+        self.assertEqual(info["shape"], [24, 32, 3])
         self.assertGreater(self.volume()[..., 0].mean(), 200)  # red first
         self.assertLess(self.volume()[..., 2].mean(), 60)
 

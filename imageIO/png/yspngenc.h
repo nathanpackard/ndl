@@ -199,7 +199,7 @@ protected:
 	void MakeIENDChunk(int &nByte,unsigned char chunk[4+4+4]);
 	int WriteIENDChunk(void);
 
-	int WritetEXtChunk(char keyword[],char text[]);
+	int WritetEXtChunk(const char keyword[],const char text[]);
 
 	int WriteIDATChunk(unsigned int nLine,unsigned int bytePerLine,const unsigned char dat[]);
 
@@ -1802,7 +1802,7 @@ inline int YsGenericPngEncoder::WriteIENDChunk(void)
 	return StreamOut(nByte,chunk);
 }
 
-inline int YsGenericPngEncoder::WritetEXtChunk(char keyword[],char text[])
+inline int YsGenericPngEncoder::WritetEXtChunk(const char keyword[],const char text[])
 {
 	unsigned char *chunk;
 
