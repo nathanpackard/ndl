@@ -191,4 +191,26 @@ describe("AssistantPanel", () => {
     expect(await screen.findByText(/Staying on Sonnet/)).toBeTruthy();
     expect(server.unknown).toEqual([]);
   });
+
+  it("shows the settings (⚙) and saves what the person changes", async () => {
+    const got = { categories: { small: "Small fixes", rewrite: "Rewriting" }, uses: { chat: "Conversations" },
+      interactive: { small: "do", rewrite: "ask" }, unattended: { small: "do", rewrite: "never" }, models: {},
+      suggest_models: true, auto_continue: true, ask_first: true, max_per_run: 5, budget_per_task: 3,
+      offered: [{ id: "ollama:q", label: "q (on this computer)", provider: "ollama", sends_to: "" }] };
+    const server = fakeServer({
+      "GET /api/assistant": () => ({ ...overview(), settings: true }),
+      "GET /api/assistant/settings": () => got,
+      "PUT /api/assistant/settings": ({ body }) => ({ ...got, ...body }),
+    });
+    render(<AssistantPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    await userEvent.selectOptions(await screen.findByLabelText("While talking: Rewriting"), "do");
+    await userEvent.selectOptions(screen.getByLabelText("Model for Conversations"), "ollama:q");
+    await userEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    const sent = server.calls("PUT /api/assistant/settings")[0].body;
+    expect(sent.interactive).toEqual({ small: "do", rewrite: "do" });
+    expect(sent.models).toEqual({ chat: "ollama:q" });
+    expect(await screen.findByText("Settings saved")).toBeTruthy();
+    expect(server.unknown).toEqual([]);
+  });
 });

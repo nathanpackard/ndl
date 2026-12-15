@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Action, instructions, parseBlocks, parseChoices, parseReply } from "./actions";
-import { History, LEARN, lessonIn, Lesson, Told, Guidance } from "./extras";
+import { AiSettings, History, LEARN, lessonIn, Lesson, Told, Guidance } from "./extras";
 import { type AssistantEvent, assistantClient, type ConversationView, follow, type Model, type Overview, problem, type QueueItem, type Team } from "./client";
 import "./assistant.css";
 
@@ -55,7 +55,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
   const [live, setLive] = useState(""); // the answer being written
   const [applied, setApplied] = useState<Record<string, Applied>>({});
   const [team, setTeam] = useState<Team | null>(null);
-  const [view, setView] = useState<"" | "history" | "told" | "guidance">("");
+  const [view, setView] = useState<"" | "history" | "told" | "guidance" | "settings">("");
   const show = (what: typeof view) => setView((v) => (v === what ? "" : what));
   const fresh = useRef(0); // turns from this one on are this sitting's: their suggestions can still be applied
   const [info, setInfo] = useState<Overview | null>(null);
@@ -244,6 +244,11 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
           <button className="ai-link" aria-pressed={view === "history"} onClick={toggleHistory}>
             Earlier
           </button>
+          {info?.settings && (
+            <button className="ai-link" aria-label="Settings" title="What it may do on its own, and which model does what" aria-pressed={view === "settings"} onClick={() => show("settings")}>
+              ⚙
+            </button>
+          )}
           {info?.guidance && (
             <button className="ai-link" aria-pressed={view === "guidance"} onClick={() => show("guidance")}>
               Guidance
@@ -284,6 +289,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
       {current?.sends_to && <p className="ai-muted ai-small">What you discuss here is sent to {current.sends_to}.</p>}
       {team && <TeamView team={team} name={name} />}
       {view === "history" && <History past={info?.conversations ?? []} current={cid} onOpen={openConversation} />}
+      {view === "settings" && <AiSettings api={api} name={name} />}
       {view === "guidance" && <Guidance api={api} onAsk={(helper) => { setDraft(`Ask ${helper} to `); setView(""); }} />}
       {info && !info.available && <p className="ai-banner">The assistant can't start here (its AI isn't set up).</p>}
       {limit && limit.state !== "ok" && (

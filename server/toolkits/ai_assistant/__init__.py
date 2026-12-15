@@ -33,10 +33,12 @@ from .allowance import Allowance
 from .changes import Watch
 from .engine import AVAILABLE, Assistant, Conversation, Limit, Records, describe_tool, plan_steps
 from .hooks import ExtraTool, Memory, Verdict
+from .markdown_diff import rendered_diff_html
+from .settings import Settings
 from .policy import EDIT_TOOLS, READ_TOOLS, Allow, Ask, Deny, FilesPolicy, Hold, diff_html_to_text, edit_preview, word_diff_html
 from .shell import command_refusal
 
-VERSION = "2.8.0"
+VERSION = "2.9.1"
 HERE = ("127.0.0.1", "localhost", "::1")
 CONTEXT_HEADER = "x-assistant-context"
 
@@ -122,6 +124,31 @@ class Meter(Reply):
     resets_at: Optional[float] = None
 
 
+class AiSettings(Reply):
+    categories: dict[str, str] = Field(description="the kinds of change the person decides about, in words")
+    uses: dict[str, str] = Field(description="the kinds of work a model can be chosen for, in words")
+    interactive: dict[str, str] = Field(description="while talking: do (apply without a card) or ask (a card)")
+    unattended: dict[str, str] = Field(description="working alone: do, ask (hold it for review) or never")
+    models: dict[str, str] = Field(description="the model chosen for each kind of work; none means the app's own choice")
+    suggest_models: bool
+    auto_continue: bool = Field(description="after a usage limit, wait for the reset and carry on")
+    ask_first: bool = Field(description="working alone, ask its questions up front")
+    max_per_run: int
+    budget_per_task: float = Field(description="dollars at API rates one task may use when working alone")
+    offered: list[Model]
+
+
+class AiSettingsChange(BaseModel):
+    interactive: Optional[dict[str, str]] = None
+    unattended: Optional[dict[str, str]] = None
+    models: Optional[dict[str, str]] = None
+    suggest_models: Optional[bool] = None
+    auto_continue: Optional[bool] = None
+    ask_first: Optional[bool] = None
+    max_per_run: Optional[int] = None
+    budget_per_task: Optional[float] = None
+
+
 class Told(BaseModel):
     text: str = Field(max_length=500, description="something the assistant should know at its next message (the person's answer to its suggestion)")
 
@@ -135,6 +162,7 @@ class Overview(Reply):
     model: str = Field("", description="the one used unless the person picks another")
     team: bool = Field(False, description="the app uses helpers and skills, and this context has some")
     limit: LimitView
+    settings: bool = Field(False, description="the person can read and change the AI settings (⚙)")
     suggest_models: bool = Field(False, description="the assistant may suggest a different model (shown as Switch / Stay)")
     coding_url: Optional[str] = Field(None, description="where an app-change request can be handed on, when the app runs on Bugalug")
     allowance: Optional[Meter] = Field(None, description="the usage meter, when the app sets an allowance")
@@ -253,9 +281,28 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
         """Whether the assistant can run, its modes and models, its usage limit, and past conversations."""
         offered, crew = a.choices(), a.team()
         return Overview(guidance="guidance" in a.features, team=bool(crew["agents"] or crew["skills"]), available=bool(offered), name=a.name, modes=a.modes, models=offered, model=a.model(),
-                        limit=a.limit.view(), conversations=a.records.list(), suggest_models=a.suggest_models,
+                        limit=a.limit.view(), conversations=a.records.list(), suggest_models=a.suggests_models(), settings=bool(a.settings),
                         coding_url=os.environ.get("BUGALUG_CODING_URL") if a.app_requests else None,
                         allowance=a.allowance.view(a.allowance.who(None)) if a.allowance else None)
+
+    def settings_view(a: Assistant) -> AiSettings:
+        if not a.settings:
+            raise HTTPException(404, "This app has no AI settings to change.")
+        s, k = a.settings, a.settings.load()
+        return AiSettings(categories=s.categories, uses=s.uses, offered=a.choices(), **k)
+
+    @r.get("/settings", response_model=AiSettings)
+    def read_settings(a: Assistant = Depends(pick)) -> AiSettings:
+        """What the person has decided: which changes apply without asking, which model does what, and the rest."""
+        return settings_view(a)
+
+    @r.put("/settings", response_model=AiSettings)
+    def write_settings(change: AiSettingsChange, a: Assistant = Depends(pick)) -> AiSettings:
+        """Change some of them (what's left out stays). Takes effect from the assistant's next message."""
+        if not a.settings:
+            raise HTTPException(404, "This app has no AI settings to change.")
+        a.settings.save(change.model_dump(exclude_none=True), {m["id"] for m in a.choices()})
+        return settings_view(a)
 
     @r.get("/team", response_model=Team)
     def crew(a: Assistant = Depends(pick)) -> Team:

@@ -61,3 +61,7 @@
 .ai-answered button:not(.ai-chosen) { opacity: 0.55; }
 .ai-panel a.ai-button { display: inline-block; text-decoration: none; border: 1px solid var(--ai-line); border-radius: 6px; padding: 4px 10px; }
 .ai-panel a.ai-button.ai-primary { color: #fff; }
+.ai-settings label { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ai-cats { display: flex; flex-direction: column; gap: 4px; }
+.ai-cat { justify-content: space-between; }
+.ai-settings select, .ai-settings input[type="number"] { font: inherit; color: var(--ai-fg); background: var(--surface, var(--card, var(--bg, Canvas))); border: 1px solid var(--ai-line); border-radius: 6px; padding: 2px 4px; }

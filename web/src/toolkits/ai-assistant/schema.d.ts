@@ -24,6 +24,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assistant/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Settings
+         * @description What the person has decided: which changes apply without asking, which model does what, and the rest.
+         */
+        get: operations["read_settings_api_assistant_settings_get"];
+        /**
+         * Write Settings
+         * @description Change some of them (what's left out stays). Takes effect from the assistant's next message.
+         */
+        put: operations["write_settings_api_assistant_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assistant/team": {
         parameters: {
             query?: never;
@@ -337,6 +361,90 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AiSettings */
+        AiSettings: {
+            /**
+             * Categories
+             * @description the kinds of change the person decides about, in words
+             */
+            categories: {
+                [key: string]: string;
+            };
+            /**
+             * Uses
+             * @description the kinds of work a model can be chosen for, in words
+             */
+            uses: {
+                [key: string]: string;
+            };
+            /**
+             * Interactive
+             * @description while talking: do (apply without a card) or ask (a card)
+             */
+            interactive: {
+                [key: string]: string;
+            };
+            /**
+             * Unattended
+             * @description working alone: do, ask (hold it for review) or never
+             */
+            unattended: {
+                [key: string]: string;
+            };
+            /**
+             * Models
+             * @description the model chosen for each kind of work; none means the app's own choice
+             */
+            models: {
+                [key: string]: string;
+            };
+            /** Suggest Models */
+            suggest_models: boolean;
+            /**
+             * Auto Continue
+             * @description after a usage limit, wait for the reset and carry on
+             */
+            auto_continue: boolean;
+            /**
+             * Ask First
+             * @description working alone, ask its questions up front
+             */
+            ask_first: boolean;
+            /** Max Per Run */
+            max_per_run: number;
+            /**
+             * Budget Per Task
+             * @description dollars at API rates one task may use when working alone
+             */
+            budget_per_task: number;
+            /** Offered */
+            offered: components["schemas"]["Model"][];
+        };
+        /** AiSettingsChange */
+        AiSettingsChange: {
+            /** Interactive */
+            interactive?: {
+                [key: string]: string;
+            } | null;
+            /** Unattended */
+            unattended?: {
+                [key: string]: string;
+            } | null;
+            /** Models */
+            models?: {
+                [key: string]: string;
+            } | null;
+            /** Suggest Models */
+            suggest_models?: boolean | null;
+            /** Auto Continue */
+            auto_continue?: boolean | null;
+            /** Ask First */
+            ask_first?: boolean | null;
+            /** Max Per Run */
+            max_per_run?: number | null;
+            /** Budget Per Task */
+            budget_per_task?: number | null;
+        };
         /** ConversationSummary */
         ConversationSummary: {
             /** Id */
@@ -622,6 +730,12 @@ export interface components {
             team: boolean;
             limit: components["schemas"]["LimitView"];
             /**
+             * Settings
+             * @description the person can read and change the AI settings (⚙)
+             * @default false
+             */
+            settings: boolean;
+            /**
              * Suggest Models
              * @description the assistant may suggest a different model (shown as Switch / Stay)
              * @default false
@@ -754,6 +868,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Overview"];
+                };
+            };
+        };
+    };
+    read_settings_api_assistant_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSettings"];
+                };
+            };
+        };
+    };
+    write_settings_api_assistant_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiSettingsChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

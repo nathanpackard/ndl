@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 from server import engine, sandbox
-from server.toolkits.ai_assistant import Assistant, FilesPolicy, Records
+from server.toolkits.ai_assistant import Assistant, FilesPolicy, Records, Settings
 
 ROOT = Path(__file__).resolve().parent.parent
 # the library it explains: what's copied for it to read
@@ -123,4 +123,7 @@ def make_assistant(context):
         preferred=("claude:", "anthropic:", "google:", "openai:", "ollama:"),
         # the shared ways of every app's assistant (toolkit 2.8)
         suggest_models=True, app_requests=True, carry_on=True, name_note=True,
+        # the person's AI settings (the panel's ⚙)
+        settings=Settings(lambda: folder / ".assistant" / "settings.json", categories={"edit": "Changes to your files"},
+                          uses={"chat": "Conversations"}),
     )

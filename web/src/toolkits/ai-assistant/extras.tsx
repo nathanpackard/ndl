@@ -170,3 +170,74 @@ export function Lesson({ api, offered, onAsk }: { api: Api; offered: string; onA
     </div>
   );
 }
+
+type Settings = components["schemas"]["AiSettings"];
+const WHEN = { ask: "ask me (approval card)", do: "apply without asking" };
+const ALONE = { do: "do it, I'll review after", ask: "ask me first (hold it for review)", never: "never" };
+
+/** ⚙ What the assistant may do on its own, which model does what, and the rest: the same in every app. */
+export function AiSettings({ api, name }: { api: Api; name: string }) {
+  const [s, setS] = useState<Settings | null>(null);
+  const [saved, setSaved] = useState("");
+  useEffect(() => {
+    api.GET("/api/assistant/settings").then(({ data }) => data && setS(data));
+  }, [api]);
+  if (!s) return <p className="ai-banner ai-muted">Loading the settings…</p>;
+  const set = (patch: Partial<Settings>) => { setS({ ...s, ...patch }); setSaved(""); };
+  const group = (key: "interactive" | "unattended", options: Record<string, string>) => (
+    <div className="ai-cats">
+      {Object.entries(s.categories).map(([k, label]) => (
+        <label key={k} className="ai-cat">
+          <span>{label}</span>
+          <select aria-label={`${key === "interactive" ? "While talking" : "Working alone"}: ${label}`} value={s[key][k]}
+            onChange={(e) => set({ [key]: { ...s[key], [k]: e.target.value } })}>
+            {Object.entries(options).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+          </select>
+        </label>
+      ))}
+    </div>
+  );
+  const flag = (k: "suggest_models" | "auto_continue" | "ask_first", text: string) => (
+    <label className="ai-check"><input type="checkbox" checked={s[k]} onChange={(e) => set({ [k]: e.target.checked })} /> {text}</label>
+  );
+  const save = async () => {
+    const { data, error } = await api.PUT("/api/assistant/settings", { body: {
+      interactive: s.interactive, unattended: s.unattended, models: s.models, suggest_models: s.suggest_models,
+      auto_continue: s.auto_continue, ask_first: s.ask_first, max_per_run: s.max_per_run, budget_per_task: s.budget_per_task } });
+    if (data) { setS(data); setSaved("Settings saved"); } else setSaved(problem(error));
+  };
+  return (
+    <div className="ai-banner ai-pane ai-settings" aria-label="Settings">
+      <strong>In conversations</strong>
+      <p className="ai-muted ai-small">Which changes {name} may make without an approval card while you talk. They're still shown (with Undo) and logged.</p>
+      {group("interactive", WHEN)}
+      <strong>Working alone</strong>
+      <p className="ai-muted ai-small">What {name} may do on its own. “Ask me first” holds a change for your review instead of applying it.</p>
+      {group("unattended", ALONE)}
+      {flag("ask_first", "Ask its questions up front, before starting")}
+      {flag("auto_continue", "After a usage limit, wait for the reset and carry on")}
+      <label>Tasks per run <input type="number" min={1} max={50} value={s.max_per_run} onChange={(e) => set({ max_per_run: Number(e.target.value) })} /></label>
+      <label title="Measured in dollars at API rates. On a plan it isn't a charge: it counts against the plan's usage limits.">
+        Usage cap per task (≈ $ at API rates) <input type="number" min={0.25} max={50} step={0.25} value={s.budget_per_task} onChange={(e) => set({ budget_per_task: Number(e.target.value) })} /></label>
+      {Object.keys(s.uses).length > 0 && (
+        <>
+          <strong>Which model does the work</strong>
+          <p className="ai-muted ai-small">Lighter models use less of a plan. A model on this computer is free.</p>
+          <div className="ai-cats">
+            {Object.entries(s.uses).map(([k, label]) => (
+              <label key={k} className="ai-cat">
+                <span>{label}</span>
+                <select aria-label={`Model for ${label}`} value={s.models[k] ?? ""} onChange={(e) => set({ models: { ...s.models, [k]: e.target.value } })}>
+                  <option value="">{name}'s own choice</option>
+                  {s.offered.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                </select>
+              </label>
+            ))}
+          </div>
+        </>
+      )}
+      {flag("suggest_models", `${name} may suggest a different model when the work clearly calls for one (you decide, with one click)`)}
+      <span className="ai-row"><button className="ai-primary" onClick={save}>Save settings</button>{saved && <span className="ai-muted">{saved}</span>}</span>
+    </div>
+  );
+}

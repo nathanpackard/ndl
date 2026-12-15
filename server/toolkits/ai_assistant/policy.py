@@ -113,6 +113,30 @@ def edit_preview(root, tool, rel, inp, show=word_diff_html):
     return {"diff": "<hr>".join(parts), "where": where}
 
 
+def keep_line_breaks(root, tool, rel, inp):
+    """The input to hand Claude Code's edit tool so a deletion removes only what was asked. Given an empty new_string, the
+    tool also takes the line break after old_string: removing a paragraph's last sentence would eat into the blank line and
+    merge it with the next paragraph. Naming that line break in old_string and putting it back in new_string prevents it.
+    Whole lines being removed are left to the tool, so they don't leave an empty line behind. (From WritingBuddy.)"""
+    if tool not in ("Edit", "MultiEdit"):
+        return inp
+    path = Path(root) / rel
+    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    edits = []
+    for e in (inp.get("edits") if tool == "MultiEdit" else [inp]) or []:
+        old, new = e.get("old_string", ""), e.get("new_string", "")
+        found = [m.start() for m in re.finditer(re.escape(old), text)] if old else []
+        usable = found and (len(found) == 1 or e.get("replace_all"))  # (several matches without replace_all is the tool's error)
+        part_of_line = old.startswith("\n") or any(p and text[p - 1] != "\n" for p in found)
+        if usable and not new and not old.endswith("\n") and part_of_line and old + "\n" in text:
+            if text.count(old + "\n") == len(found):  # with replace_all, every match must end its line
+                e = {**e, "old_string": old + "\n", "new_string": "\n"}
+                old, new = e["old_string"], e["new_string"]
+        edits.append(e)
+        text = text.replace(old, new) if e.get("replace_all") else text.replace(old, new, 1)
+    return {**inp, "edits": edits} if tool == "MultiEdit" else edits[0]
+
+
 @dataclass
 class FilesPolicy:
     """The usual policy: a context's files, some of them editable, edits handled by category."""
@@ -126,9 +150,11 @@ class FilesPolicy:
     allowed_tools: tuple = ("TodoWrite", "WebSearch", "WebFetch", "Agent", "Task", "Skill")
     before_edit: Optional[Callable[..., Awaitable[Optional[str]]]] = None  # (conv, tool, rel, inp, ctx) -> reason
     show: Callable[[str, str], str] = word_diff_html
+    show_markdown: Optional[Callable[[str, str], str]] = None  # how a change to a .md file is shown (rendered_diff_html)
     noun: str = "context"
     readable: Callable[[], list] = lambda: []                 # other folders it may read (never change)
     hints: tuple = ()                                         # [(command names, hint)] for refused commands (shell.py)
+    keep_line_breaks: bool = False                            # a deletion removes only what was asked, not the line break after it
     fixed: tuple = ()                                         # [(file or folder/, why)]: only the person changes these, never the assistant
 
     async def decide(self, conv, name, inp, ctx) -> "Decision":
@@ -166,7 +192,7 @@ class FilesPolicy:
                 if problem:
                     return Deny(problem, {"type": "refused", "text": f"Held back a change to {self.place(rel)}"})
             preview = {"file": rel, "place": self.place(rel), "category": category,
-                       **edit_preview(root, name, rel, inp, self.show)}
+                       **edit_preview(root, name, rel, inp, self.show_markdown if self.show_markdown and rel.endswith(".md") else self.show)}
             choice = self.setting(category, conv.mode)
             if choice == "never":
                 label = self.category_label(category)

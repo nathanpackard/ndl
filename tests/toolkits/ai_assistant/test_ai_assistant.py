@@ -966,3 +966,107 @@ class SharedWays(GrownFromBugalug):
         app = FastAPI()
         app.include_router(router(self.make()))
         return app
+
+
+class AiSettings(GrownFromBugalug):
+    """2.9.0: the person's AI settings (WritingBuddy's ⚙), for every app."""
+
+    def kept_settings(self):
+        from server.toolkits.ai_assistant import Settings
+        return Settings(lambda: self.home / "ai-settings.json", categories={"small": "Small fixes", "rewrite": "Rewriting"},
+                        interactive={"small": "do"}, unattended={"small": "do", "rewrite": "never"},
+                        uses={"chat": "Conversations", "unattended": "Working alone"}, budget_per_task=1.5)
+
+    def test_what_is_saved_is_checked_and_a_partial_change_keeps_the_rest(self):
+        st = self.kept_settings()
+        self.assertEqual(st.load()["interactive"], {"small": "do", "rewrite": "ask"})
+        st.save({"interactive": {"rewrite": "do", "nonsense": "do", "small": "never"}, "unattended": {"rewrite": "ask"},
+                 "max_per_run": 999, "budget_per_task": 0.01, "suggest_models": False, "models": {"chat": "ollama:x", "bogus": "y"}},
+                known_models={"ollama:x"})
+        got = self.kept_settings().load()  # (read back from the file)
+        self.assertEqual((got["interactive"], got["unattended"]), ({"small": "do", "rewrite": "do"}, {"small": "do", "rewrite": "ask"}))
+        self.assertEqual((got["max_per_run"], got["budget_per_task"], got["suggest_models"], got["models"]), (50, 0.25, False, {"chat": "ollama:x"}))
+        st.save({"models": {"chat": "claude:ghost"}}, known_models={"ollama:x"})
+        self.assertEqual(st.load()["models"], {"chat": "ollama:x"})  # an unknown model is refused
+
+    def test_the_assistant_follows_the_settings_as_they_change(self):
+        st = self.kept_settings()
+        a = self.make(settings=st)
+        policy = a.policy
+        conv = a.conversation("z1")
+        self.assertEqual(policy.setting("small", "chat"), "do")
+        self.assertEqual(policy.setting("rewrite", "unattended"), "never")
+        st.save({"interactive": {"small": "ask"}})
+        self.assertEqual(policy.setting("small", "chat"), "ask")
+        self.assertEqual(a.budget_for("unattended"), 1.5)
+        self.assertIsNone(a.budget_for("chat"))
+        self.assertFalse(a.carries_on() is False)  # auto_continue is on by default
+        st.save({"auto_continue": False, "suggest_models": False})
+        self.assertFalse(a.carries_on())
+        self.assertNotIn("```model", "\n".join(a.persona_text()))
+
+    def test_the_api_reads_and_changes_them(self):
+        app = FastAPI()
+        a = self.make(settings=self.kept_settings())
+        app.include_router(router(a))
+        with TestClient(app) as http:
+            self.assertTrue(http.get("/api/assistant").json()["settings"])
+            got = http.get("/api/assistant/settings").json()
+            self.assertEqual((got["categories"]["small"], got["uses"]["chat"], got["interactive"]["small"]), ("Small fixes", "Conversations", "do"))
+            put = http.put("/api/assistant/settings", json={"interactive": {"small": "ask"}, "auto_continue": False}).json()
+            self.assertEqual((put["interactive"]["small"], put["auto_continue"]), ("ask", False))
+        plain = FastAPI()
+        plain.include_router(router(self.make()))
+        self.assertEqual(TestClient(plain).get("/api/assistant/settings").status_code, 404)
+
+
+class FromWritingBuddy(GrownFromBugalug):
+    """2.9.0: a Markdown change shown as it reads, and a deletion that leaves the line break alone."""
+
+    def test_markdown_changes_are_shown_as_they_read(self):
+        from server.toolkits.ai_assistant import rendered_diff_html
+        shown = rendered_diff_html("# Title {#a}\nThe cold **day** here.\n", "# Title {#a}\nThe warm **day** here.\n")
+        self.assertIn("<del>cold</del><ins>warm</ins>", shown)
+        self.assertIn("<strong>day</strong>", shown)
+        self.assertNotIn("{#a}", shown)
+
+    def test_deleting_the_last_sentence_keeps_the_paragraphs_apart(self):
+        from server.toolkits.ai_assistant.policy import keep_line_breaks
+        (self.root / "notes" / "b.md").write_text("One. Two.\n\nNext paragraph.\n")
+        inp = {"file_path": str(self.root / "notes" / "b.md"), "old_string": " Two.", "new_string": ""}
+        fixed = keep_line_breaks(self.root, "Edit", "notes/b.md", inp)
+        self.assertEqual((fixed["old_string"], fixed["new_string"]), (" Two.\n", "\n"))
+        whole = {"file_path": inp["file_path"], "old_string": "Next paragraph.\n", "new_string": ""}
+        self.assertEqual(keep_line_breaks(self.root, "Edit", "notes/b.md", whole), whole)  # a whole line: left to the tool
+        self.settings["edit"] = "do"
+        policy = FilesPolicy(root=lambda: self.root, editable=lambda rel, mode: True, setting=lambda c, m: "do", keep_line_breaks=True)
+        a = Assistant("t", workdir=lambda: self.root, records=Records(lambda: self.root / ".state"), policy=policy,
+                      prompt=lambda c: "", model_for=lambda m: "sonnet", client_factory=FakeClient, usage_log=lambda: self.home / "u.jsonl")
+        FakeClient.scripts = [[("tool", "Edit", inp), ("result", 0.0)]]
+        self.drive(a, "cut it", "k1")
+        self.assertEqual(FakeClient.made[-1].options["can_use_tool"].__self__.assistant.policy.keep_line_breaks, True)
+
+
+class ForAppsRunByTheirOwner(GrownFromBugalug):
+    """2.9.1: what WritingBuddy needs to run on the toolkit."""
+
+    def test_a_markdown_change_is_shown_as_it_reads_and_other_files_as_words(self):
+        from server.toolkits.ai_assistant import rendered_diff_html
+        (self.root / "notes" / "c.txt").write_text("The cold day.\n")
+        policy = FilesPolicy(root=lambda: self.root, editable=lambda rel, mode: True, show_markdown=rendered_diff_html)
+        conv = SimpleNamespace(mode="chat", unattended=False)
+        md = asyncio.run(policy.decide(conv, "Edit", {"file_path": str(self.root / "notes" / "a.md"), "old_string": "cold", "new_string": "warm"}, None))
+        txt = asyncio.run(policy.decide(conv, "Edit", {"file_path": str(self.root / "notes" / "c.txt"), "old_string": "cold", "new_string": "warm"}, None))
+        self.assertIn('class="md-p"', md.preview["diff"])
+        self.assertNotIn('class="md-p"', txt.preview["diff"])
+
+    def test_an_app_run_by_its_owner_may_use_their_claude_login(self):
+        os.environ.pop("BUGALUG_HOME", None)
+        with mock.patch.dict(os.environ, {"BUGALUG_HOME": str(self.home / "none"), "BUGALUG_OLLAMA": "http://127.0.0.1:1",
+                                          "ANTHROPIC_API_KEY": "", "OPENAI_API_KEY": "", "GEMINI_API_KEY": "", "GOOGLE_API_KEY": ""}), \
+                mock.patch("shutil.which", return_value="/usr/bin/claude"):
+            plain = Assistant("t", workdir=lambda: self.root, records=Records(lambda: self.root / ".s"), policy=self.policy, prompt=lambda c: "")
+            owned = Assistant("t", workdir=lambda: self.root, records=Records(lambda: self.root / ".s"), policy=self.policy,
+                              prompt=lambda c: "", claude_login=True)
+            self.assertFalse(any(m["provider"] == "claude" for m in plain.choices()))
+            self.assertTrue(any(m["provider"] == "claude" for m in owned.choices()))

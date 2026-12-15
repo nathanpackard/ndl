@@ -31,6 +31,7 @@ from typing import Callable, Optional
 from . import guard, hooks, loop, models, ollama, team
 from ..app_server import limits
 from .policy import EDIT_TOOLS, Allow, Ask, Deny, Hold, READ_TOOLS, diff_html_to_text
+from .policy import keep_line_breaks as policy_keep_line_breaks
 
 try:
     from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, PermissionResultAllow,
@@ -432,7 +433,7 @@ class Conversation:
         """`carry_on`: a limit stopped the turn and said when it resets, so carry on by itself then."""
         a = self.assistant
         state = a.limit.state
-        if not (a.carry_on and state["state"] == "limited" and state["resets_at"]) or self.record["queue"]:
+        if not (a.carries_on() and state["state"] == "limited" and state["resets_at"]) or self.record["queue"]:
             return
         wait = max(0.0, state["resets_at"] - time.time()) + 1
         self.emit({"type": "note", "text": "It will carry on by itself when the limit resets."})
@@ -785,6 +786,7 @@ class Conversation:
                 self.save()
             if name in EDIT_TOOLS:
                 self.changed.append(_relative(inp.get("file_path", ""), a.workdir()))
+                inp = self._tidy(name, self.changed[-1], inp)
             return PermissionResultAllow(updated_input=inp)
         if isinstance(decision, Deny):
             if decision.event:
@@ -819,7 +821,14 @@ class Conversation:
                 return PermissionResultDeny(message=problem)
             a.journal(self, name, decision.preview["file"], inp, rid)
             self.changed.append(decision.preview["file"])
+            inp = self._tidy(name, decision.preview["file"], inp)
         return PermissionResultAllow(updated_input=inp)
+
+    def _tidy(self, tool, rel, inp):
+        """The edit as the tool should receive it (the person was shown the original)."""
+        if getattr(self.assistant.policy, "keep_line_breaks", False):
+            return policy_keep_line_breaks(self.assistant.workdir(), tool, rel, inp)
+        return inp
 
     async def _edit_hook(self, tool, rel, inp):
         """The app's on_edit hook, once the policy has allowed an edit and before it happens. Its answer is a
@@ -855,7 +864,7 @@ class Assistant:
                  on_edit=None, after_turn=None, before_request=None, on_usage=None, guard_secrets=True,
                  secret_patterns=(), report_style=False, carry_on=False, allowance=None, place=None,
                  watch=None, validate=None, suggest_models=False, app_requests=False,
-                 name_note=False):
+                 name_note=False, settings=None, claude_login=False):
         self.app, self.workdir, self.records, self.policy, self.prompt = app_id, workdir, records, policy, prompt
         self.name = name
         self.modes = modes or {"chat": "Conversation"}
@@ -865,6 +874,13 @@ class Assistant:
         self.place = place
         self.describe = describe or (lambda name, inp: describe_tool(name, inp, place))
         self.suggest_models, self.app_requests, self.name_note = suggest_models, app_requests, name_note
+        self.claude_login = claude_login   # the app is run by its owner, who may use their own Claude login (models.py)
+        self.settings = settings   # the person's AI settings (settings.py): they decide, and can change them as it runs
+        if settings:
+            policy.setting = lambda category, mode: settings.setting(category, mode, mode in self.unattended_modes)
+            policy.category_label = settings.label
+            if not budget_for:
+                self.budget_for = lambda mode: settings.load()["budget_per_task"] if mode in self.unattended_modes else None
         self.carry_on, self.allowance, self.watch, self.validate = carry_on, allowance, watch, validate
         self.setting_sources, self.disallowed = setting_sources, disallowed
         self.client_factory = client_factory
@@ -906,13 +922,19 @@ class Assistant:
         prefix = f"mcp__{EXTRAS}__"
         return tool[len(prefix):] if tool.startswith(prefix) and tool[len(prefix):] in {x.name for x in self.extra_tools} else tool
 
+    def carries_on(self):
+        return self.settings.load()["auto_continue"] if self.settings else self.carry_on
+
+    def suggests_models(self):
+        return self.settings.load()["suggest_models"] if self.settings else self.suggest_models
+
     def persona_text(self):
         """The shared house rules every app's assistant follows: its name, model suggestions, app-change requests."""
         out = []
         if self.name_note:
             out.append(f"In this app you are called {self.name}, in every mode, and that is the only name the person sees: "
                        f"write \"{self.name}\" in replies and logs, and don't mention the company or software behind you.")
-        if self.suggest_models:
+        if self.suggests_models():
             out.append(MODEL_RULE)
         if self.app_requests:
             out.append(APP_REQUEST_RULE)
@@ -975,14 +997,15 @@ class Assistant:
 
     def choices(self):
         """The models this person can use in this app now."""
-        claude = bool(self.client_factory) or (AVAILABLE and models.owner_login())
+        claude = bool(self.client_factory) or (AVAILABLE and (self.claude_login or models.owner_login()))
         return models.choices(self.providers, claude)
 
     def model(self, conv=None, mode=None):
         """The model for a conversation: the person's choice, else what the app prefers."""
         record = conv.record if conv else {}
         wanted = self.model_for(conv.mode if conv else mode)
-        preferred = ((f"claude:{wanted}",) if wanted else ()) + self.preferred
+        chosen = (self.settings.model_for(conv.mode if conv else mode),) if self.settings else ()
+        preferred = tuple(c for c in chosen if c) + ((f"claude:{wanted}",) if wanted else ()) + self.preferred
         return models.pick(self.choices(), record.get("model"), preferred)
 
     def conversation(self, cid=None, mode=None):

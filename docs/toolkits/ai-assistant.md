@@ -100,6 +100,13 @@ Every app's assistant looks and works the same, so a person who knows one knows 
 - `suggest_models=True`, `app_requests=True`, `name_note=True` turn on the shared house rules (model suggestion, hand-off of
   app changes, one name); `FilesPolicy(fixed=…)` protects the app's own rules file.
 
+## The person's AI settings (2.9)
+
+`Assistant(settings=Settings(lambda: folder / "ai-settings.json", categories={...}, uses={...}))`: the panel then shows ⚙.
+`categories` are the kinds of change the person decides about (your `FilesPolicy(classify=…)` returns one of these names);
+`uses` are the kinds of work a model can be chosen for (your modes). The settings decide `policy.setting`, the model per
+mode, `carry_on`, model suggestions and the cost cap for modes in `unattended_modes`; the file is read each time.
+
 ## Models and privacy
 
 The person picks: their Claude login (the owner only, when they've turned it on), Anthropic, Google or OpenAI
