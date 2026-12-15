@@ -24,6 +24,9 @@ export interface ViewState {
   alpha: number;
   /** projection: turn, tilt and roll, in degrees */
   angles: [number, number, number];
+  /** false once the person has folded away this view's settings, or its position sliders */
+  settings?: boolean;
+  positions?: boolean;
 }
 
 /** One color for each axis, the same everywhere it appears: its crosshair line, its slider, the frame of a picture that has it as depth. */
@@ -661,30 +664,42 @@ export function ViewWindow({ shared, view, patch, close, active, focus, maximize
         <select aria-label="View type" value={view.kind} onChange={(e) => patch({ kind: e.target.value as Kind })}>
           {(Object.keys(KINDS) as Kind[]).filter((k) => k !== "projection" || vol.dim - (color ? 1 : 0) >= 3).map((k) => <option key={k} value={k}>{KINDS[k]}</option>)}
         </select>
-        {view.kind === "slice" && <>{axisSelect("across", "h")}{axisSelect("down", "v")}</>}
-        {view.kind === "plot" && axisSelect("along", "h")}
-        {view.kind === "projection" && <>{axisSelect("across", "h")}{axisSelect("down", "v")}{axisSelect("depth", "d")}</>}
-        {(view.kind === "slice" || view.kind === "projection") && !color && (
-          <select aria-label="Lookup table" value={view.lut} onChange={(e) => patch({ lut: e.target.value })}>
-            {LUTS.map((l) => <option key={l}>{l}</option>)}
-          </select>
-        )}
-        {view.kind === "slice" && (
-          <select aria-label="Zoom" value={view.zoom} onChange={(e) => patch({ zoom: Number(e.target.value) })}>
-            {ZOOMS.map((z) => <option key={z} value={z}>{z ? `${z * 100}%` : "Fit"}</option>)}
-          </select>
-        )}
-        {view.kind === "histogram" && <label><input type="checkbox" checked={view.log} onChange={(e) => patch({ log: e.target.checked })} /> log</label>}
-        {view.kind !== "histogram" && (
-          <label title="Move together with the other linked views">
-            <input type="checkbox" checked={view.linked} onChange={(e) => { if (!e.target.checked) setOwn(shared.cursor); patch({ linked: e.target.checked }); }} /> linked
-          </label>
-        )}
+        <button className={`fold${view.settings === false ? "" : " on"}`} title="Show or hide this view's settings" aria-label="Show or hide this view's settings" aria-pressed={view.settings !== false} onClick={() => patch({ settings: view.settings === false })}>⚙</button>
         <button className="x" title="Show this view alone" aria-label="Show this view alone" onClick={maximize} style={{ marginLeft: "auto", marginRight: 4 }}>⤢</button>
         <button className="x" style={{ marginLeft: 0 }} title="Close this view" aria-label="Close this view" onClick={close}>×</button>
+        {view.settings !== false && (
+          <div className="settings">
+            {view.kind === "slice" && <>{axisSelect("across", "h")}{axisSelect("down", "v")}</>}
+            {view.kind === "plot" && axisSelect("along", "h")}
+            {view.kind === "projection" && <>{axisSelect("across", "h")}{axisSelect("down", "v")}{axisSelect("depth", "d")}</>}
+            {(view.kind === "slice" || view.kind === "projection") && !color && (
+              <select aria-label="Lookup table" value={view.lut} onChange={(e) => patch({ lut: e.target.value })}>
+                {LUTS.map((l) => <option key={l}>{l}</option>)}
+              </select>
+            )}
+            {view.kind === "slice" && (
+              <select aria-label="Zoom" value={view.zoom} onChange={(e) => patch({ zoom: Number(e.target.value) })}>
+                {ZOOMS.map((z) => <option key={z} value={z}>{z ? `${z * 100}%` : "Fit"}</option>)}
+              </select>
+            )}
+            {view.kind === "histogram" && <label><input type="checkbox" checked={view.log} onChange={(e) => patch({ log: e.target.checked })} /> log</label>}
+            {view.kind !== "histogram" && (
+              <label title="Move together with the other linked views">
+                <input type="checkbox" checked={view.linked} onChange={(e) => { if (!e.target.checked) setOwn(shared.cursor); patch({ linked: e.target.checked }); }} /> linked
+              </label>
+            )}
+          </div>
+        )}
       </header>
       <div className="view-body"><Body shared={shared} view={view} cursor={cursor} setCursor={setCursor} patch={patch} /></div>
-      {sliders.length > 0 && <footer>{sliders}</footer>}
+      {sliders.length > 0 && (
+        <footer>
+          <button className="fold-row" aria-expanded={view.positions !== false} onClick={() => patch({ positions: view.positions === false })}>
+            {view.positions === false ? "▸" : "▾"} Position
+          </button>
+          {view.positions !== false && sliders}
+        </footer>
+      )}
     </section>
   );
 }

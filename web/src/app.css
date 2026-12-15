@@ -147,6 +147,12 @@
 .projection-stage canvas + canvas { pointer-events: none; }
 .projection-controls { padding: 3px 8px; background: var(--pane); border-top: 1px solid var(--line); }
 .projection-controls summary { cursor: pointer; color: var(--muted); }
-.projection-controls .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 12px; padding-top: 4px; }
+.projection-controls .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 3px 12px; padding-top: 4px; }
 .projection-controls label { display: grid; grid-template-columns: 56px 1fr; align-items: center; gap: 6px; color: var(--muted); }
-.projection-controls .btn { grid-column: span 2; justify-self: start; }
+.projection-controls .btn { justify-self: start; }
+
+/* folding a view's settings away */
+.view-window > header .settings { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fold { border: 1px solid transparent; border-radius: 4px; background: none; cursor: pointer; padding: 0 5px; color: var(--muted); }
+.fold.on { border-color: var(--line); background: var(--surface); color: var(--ink); }
+.fold-row { border: 0; background: none; padding: 0; text-align: left; color: var(--muted); cursor: pointer; }
