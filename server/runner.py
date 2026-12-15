@@ -39,8 +39,11 @@ def as_array(value):
     return np.ascontiguousarray(a)
 
 
-def load_file(path, shape=None, dtype="uint8", offset=0):
-    """A picture, NRRD, DICOM, NumPy or raw file, by its extension."""
+VIDEO = ("mp4", "mov", "mkv", "webm", "avi", "gif")
+
+
+def load_file(path, shape=None, dtype="uint8", offset=0, width=0):
+    """A picture, video, NRRD, DICOM, NumPy or raw file, by its extension."""
     kind = path.rsplit(".", 1)[-1].lower()
     if kind == "npy":
         return np.load(path, allow_pickle=False)
@@ -51,6 +54,8 @@ def load_file(path, shape=None, dtype="uint8", offset=0):
         return data[:int(np.prod(shape))].reshape(shape)
     if ndl is None:
         raise ValueError("ndl's file readers couldn't be built on this computer.")
+    if kind in VIDEO:
+        return ndl._load_video(path, width)
     if kind in ("png", "bmp", "jpg", "jpeg"):
         a = ndl._load_image(path)
         if kind == "bmp":  # stored blue first
@@ -68,7 +73,7 @@ def load_file(path, shape=None, dtype="uint8", offset=0):
             print(f"Applied the DICOM rescale: value x {slope:g} + {intercept:g}.")
             a = a * np.float32(slope) + np.float32(intercept)
         return a[0] if a.shape[0] == 1 else a
-    raise ValueError("Open a .png, .jpg, .bmp, .nrrd, .dcm, .npy or .raw file.")
+    raise ValueError("Open a .png, .jpg, .bmp, .nrrd, .dcm, .npy, .raw or video file.")
 
 
 def save_file(a, path):
@@ -77,6 +82,14 @@ def save_file(a, path):
         np.save(path, a, allow_pickle=False)
     elif kind == "raw":
         a.tofile(path)
+    elif kind == "mp4":
+        if ndl is None or a.dtype != np.uint8 or a.ndim not in (3, 4):
+            raise ValueError("A video takes uint8 frames: (frames, height, width) or (frames, height, width, 3).")
+        if a.ndim == 3:
+            a = np.repeat(a[..., None], 3, axis=3)
+        # H.264 wants sides that are multiples of 16
+        pad = [(0, 0), (0, -a.shape[1] % 16), (0, -a.shape[2] % 16), (0, 0)]
+        ndl._save_video(np.ascontiguousarray(np.pad(a, pad)), path, 25)
     else:
         if ndl is None:
             raise ValueError("ndl's file writers couldn't be built on this computer.")

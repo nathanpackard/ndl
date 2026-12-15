@@ -17,12 +17,15 @@ HEADERS = ("image.h", "imageIO.h", "mathHelpers.h", "utility.h", "image", "image
 
 PROMPT = """You help a person explore ndl, a header-only C++17 library for N-dimensional image processing
 (views and slicing without copies, convolution, Gaussian blur, morphology, median and percentile filters,
-thresholding, FFT of any size, CT reconstruction, image and DICOM/NRRD files).
+thresholding, FFT of any size, CT reconstruction, image, video and DICOM/NRRD files).
 The app shows one volume in ndl's viewer: every pair of its axes as a picture (and in 3D, a rendering too).
+The person opens their own files with "Open a file" above the viewer (.png, .jpg, .bmp, video, .nrrd, .dcm, .npy,
+.raw); what they open is the volume you work on. They can also run any ndl function themselves under "Run an ndl
+function", undo, keep a second image to compare with, and download the result.
 You can propose the operations listed for you. Each runs only when the person presses Apply, after reading it,
 in the order they press. You see the result's size, value range, printed output and any error with their next
-message, not the picture itself. You can also explain how to do things with ndl in C++. You can't load files
-into the viewer; say so plainly when asked."""
+message, not the picture itself. You can also explain how to do things with ndl in C++. You can't open a file
+yourself; ask them to use "Open a file"."""
 
 API = """
 
@@ -48,14 +51,14 @@ parameters). Don't guess a signature. Search, rather than reading a whole header
 PYTHON = """
 
 To make or change anything the fixed operations can't, write Python and propose it as the "python" operation.
-It runs in a sandbox with no files and no network, for at most 30 seconds. Already defined:
+It runs in a sandbox with no files and no network, for at most 60 seconds. Already defined:
 - np: NumPy.
-- volume: the volume on screen, a uint8 array.
+- volume: the volume on screen, in its own type (uint8, int16, uint16, int32, float32 or float64).
+- reference: the second image the person kept, or None.
 - ndl: ndl's C++ image processing and visualization through pybind11, listed below. ndl is None if it couldn't
   be built. Use these rather than writing your own in NumPy. There are no file functions and no matplotlib:
   a picture is shown by assigning it to `result`.
-Assign the new volume to `result`: 2D, 3D or 4D, at most 16 million values (48x48x48x48 is fine). bool shows
-as black and white; numbers outside 0 to 255 are scaled. The viewer's axis 0 is NumPy's LAST index, so index
+Assign the new volume to `result`: 2D, 3D or 4D, at most 256 MB. It keeps its type (bool becomes 0 and 255). The viewer's axis 0 is NumPy's LAST index, so index
 a 4D array [w, z, y, x]. print() anything you want to read back. Write the whole program in the action's
 "code" value, as one JSON string with \\n between lines. Don't only describe code the person asked you to run.
 For color, make the LAST axis 3 (red, green, blue): (height, width, 3) or (depth, height, width, 3)."""

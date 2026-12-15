@@ -13,6 +13,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 SOURCE = ROOT / "native" / "ndl_python.cpp"
+# ndl's video codecs, which must each be compiled on their own
+CODECS = [ROOT / "imageIO" / "mp4" / name for name in ("minimp4_impl.cpp", "minih264e_impl.cpp")]
 OUT = ROOT / "native" / "build"
 MODULE = OUT / ("ndl_native" + sysconfig.get_config_var("EXT_SUFFIX"))
 STAMP = OUT / "built-from"
@@ -39,7 +41,7 @@ def digest():
     headers = [ROOT / "image.h", ROOT / "imageIO.h", ROOT / "mathHelpers.h", ROOT / "utility.h",
                *(f for folder in ("image", "imageIO", "processing") for f in (ROOT / folder).rglob("*.h"))]
     h = hashlib.sha256(" ".join([sys.version, *FLAGS]).encode())
-    for f in [SOURCE, *sorted(headers)]:
+    for f in [SOURCE, *CODECS, *sorted(headers)]:
         h.update(f.relative_to(ROOT).as_posix().encode() + b"\0" + f.read_bytes() + b"\0")
     return h.hexdigest()
 
@@ -59,7 +61,7 @@ def build():
     # built beside and then moved: a running app may have the old one loaded
     fresh = OUT / f"new-{os.getpid()}.so"
     subprocess.run([compiler(), *FLAGS, "-I", pybind11.get_include(), "-I", sysconfig.get_paths()["include"],
-                    str(SOURCE), "-o", str(fresh)], check=True)
+                    str(SOURCE), *map(str, CODECS), "-o", str(fresh)], check=True)
     os.replace(fresh, MODULE)
     STAMP.write_text(wanted)
     return None

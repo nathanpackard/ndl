@@ -27,6 +27,7 @@
 
 #include "../image.h"
 #include "../imageIO.h"
+#include "../imageIO/video_io.h"
 #include "../processing/channels.h"
 #include "../processing/convolution.h"
 #include "../processing/distance_transform.h"
@@ -1002,6 +1003,25 @@ static void save(const py::array& image, const std::string& path)
 	ndl::image_io::save(src, path);
 }
 
+// Video is decoded by the system's ffmpeg (ndl's load_video); writing H.264 MP4 is ndl's own.
+static py::object loadVideo(const std::string& path, int width)
+{
+	std::array<int, 4> extent;
+	std::vector<std::uint8_t> data = ndl::image_io::load_video(path, extent, width);
+	require(!data.empty(), "The video holds no frames.");
+	Bytes out = make<std::uint8_t>(extent); // (frames, height, width, 3)
+	std::copy(data.begin(), data.end(), out.mutable_data());
+	return std::move(out);
+}
+
+static void saveVideo(const Bytes& frames, const std::string& path, int fps)
+{
+	require(frames.ndim() == 4 && frames.shape(3) == 3, "A video takes uint8 (frames, height, width, 3).");
+	require(fps >= 1 && fps <= 240, "fps must be 1 to 240.");
+	auto src = view<4>(frames);
+	ndl::image_io::save_video(src, path, fps);
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 
 PYBIND11_MODULE(ndl_native, m)
@@ -1113,6 +1133,8 @@ PYBIND11_MODULE(ndl_native, m)
 	m.def("_load_nrrd", &loadNrrd);
 	m.def("_load_dicom", &loadDicom);
 	m.def("_save", &save);
+	m.def("_load_video", &loadVideo, "path"_a, "width"_a = 0);
+	m.def("_save_video", &saveVideo, "frames"_a, "path"_a, "fps"_a = 25);
 
 	// every function above, by what it's for
 	py::dict groups;
