@@ -55,6 +55,27 @@ class VolumeInfo(Reply):
     engine: bool = Field(description="whether ndl's filters can run")
     python: bool = Field(description="whether Python can be run, sandboxed")
     output: str = Field("", description="what the last Python run printed")
+    color: bool = Field(False, description="whether the last axis is red, green and blue")
+
+
+class Group(Reply):
+    title: str
+    example: str
+    functions: list[str]
+
+
+class Options(Reply):
+    groups: list[Group]
+    viewer: list[str]
+
+
+def is_color(data):
+    return data.ndim >= 3 and data.shape[-1] == 3
+
+
+def by_channel(data, fn):
+    """A spatial filter, on each of a color volume's channels alone so they don't bleed into each other."""
+    return np.stack([fn(np.ascontiguousarray(data[..., c])) for c in range(3)], axis=-1) if is_color(data) else fn(data)
 
 
 def noisy_sphere(size, noise):
@@ -97,10 +118,10 @@ class Workspace:
             if engine.ndl is None:
                 raise RuntimeError("ndl's filters aren't available: they couldn't be built on this computer.")
             if step.op == "gaussian_blur":
-                self.data = engine.ndl.gaussian_blur(self.data, step.sigma)
+                self.data = by_channel(self.data, lambda a: engine.ndl.gaussian_blur(a, step.sigma))
                 self.history.append(f"Gaussian blur (sigma {step.sigma:g})")
             elif step.op == "median_filter":
-                self.data = engine.ndl.median_filter(self.data, step.radius)
+                self.data = by_channel(self.data, lambda a: engine.ndl.median_filter(a, step.radius))
                 self.history.append(f"median filter (radius {step.radius})")
             else:
                 self.data = engine.ndl.threshold(self.data, step.value)
@@ -110,7 +131,7 @@ class Workspace:
         with self.lock:
             return VolumeInfo(shape=list(self.data.shape), min=int(self.data.min()), max=int(self.data.max()),
                               mean=round(float(self.data.mean()), 2), history=list(self.history),
-                              engine=engine.ndl is not None, python=sandbox.missing() is None, output=self.output)
+                              engine=engine.ndl is not None, python=sandbox.missing() is None, output=self.output, color=is_color(self.data))
 
     def ndlv(self):
         """The volume in the viewer's binary format (see web/ndlviewer.js): axis 0 is the fastest-moving."""
@@ -122,6 +143,10 @@ class Workspace:
 
 def volume_router(workspace):
     r = APIRouter(prefix="/api/volume", tags=["volume"])
+
+    @r.get("/options", response_model=Options)
+    def options() -> Options:
+        return Options(groups=engine.options(), viewer=engine.VIEWER)
 
     @r.get("", response_model=VolumeInfo)
     def info() -> VolumeInfo:

@@ -11,9 +11,12 @@ interface Viewer {
 }
 
 // from the plain script in index.html
-declare const NDLViewer: { create: (container: HTMLElement, volume: ArrayBuffer) => Viewer };
+declare const NDLViewer: {
+  create: (container: HTMLElement, volume: ArrayBuffer, options?: { colorAxis?: number }) => Viewer;
+};
 
 type VolumeInfo = components["schemas"]["VolumeInfo"];
+type Options = components["schemas"]["Options"];
 
 const problem = (error: unknown) => {
   const detail = (error as { detail?: unknown } | undefined)?.detail;
@@ -26,6 +29,7 @@ export function App() {
   const [info, setInfo] = useState<VolumeInfo | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [options, setOptions] = useState<Options | null>(null);
 
   const show = useCallback(async () => {
     const about = await api.GET("/api/volume");
@@ -36,7 +40,8 @@ export function App() {
     viewer.current = null;
     box.current.replaceChildren();
     try {
-      viewer.current = NDLViewer.create(box.current, data.data as unknown as ArrayBuffer);
+      // a color volume's last NumPy axis is the viewer's axis 0
+      viewer.current = NDLViewer.create(box.current, data.data as unknown as ArrayBuffer, about.data.color ? { colorAxis: 0 } : {});
     } catch (e) {
       setError(`The viewer couldn't draw this: ${(e as Error).message}`);
     }
@@ -45,6 +50,10 @@ export function App() {
   useEffect(() => {
     show();
   }, [show]);
+
+  useEffect(() => {
+    api.GET("/api/volume/options").then(({ data }) => data && setOptions(data));
+  }, []);
 
   const run = useCallback(
     async (step: Step) => {
@@ -98,7 +107,7 @@ export function App() {
             <AssistantPanel
               context={onScreen}
               actions={actions}
-              suggestions={["What am I looking at?", "Clean up the noise", "Make a 4D cube"]}
+              suggestions={["What can you do?", "What am I looking at?", "Clean up the noise", "Make a 4D cube"]}
             />
           ),
         },
@@ -110,6 +119,33 @@ export function App() {
         {button("median_filter", "Median filter")}
         {button("threshold", "Threshold")}
       </div>
+      {options && (
+        <details className="options">
+          <summary>What can I ask for, and how do I look around?</summary>
+          {options.groups.map((group) => (
+            <section key={group.title}>
+              <h3>{group.title}</h3>
+              <p>Ask the assistant, for example: “{group.example}”</p>
+              <details>
+                <summary>{group.functions.length} functions</summary>
+                <ul>
+                  {group.functions.map((f) => (
+                    <li key={f}>
+                      <code>{f}</code>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            </section>
+          ))}
+          <h3>The viewer</h3>
+          <ul>
+            {options.viewer.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </details>
+      )}
       {error && <p role="alert">{error}</p>}
       {info && !info.engine && <p>ndl's filters are off: they couldn't be built. They need a C++ compiler and Python's development headers.</p>}
       <p className="muted">{busy ? "Working…" : info?.history.join(" → ")}</p>

@@ -161,7 +161,6 @@ static py::object boxBlur(const py::array& image, int radius, const std::string&
 	require(radius > 0 && radius <= 64, "radius must be 1 to 64.");
 	auto mode = borderOf(border);
 	return byType(image, [&](auto in) {
-		// ndl can't box-blur bool; bytes are what a bool array arrives as here
 		using T = typename decltype(in)::value_type;
 		return same<T>(in, [&](auto& src, auto& dst) { ndl::box_blur(src, dst, radius, mode); });
 	});

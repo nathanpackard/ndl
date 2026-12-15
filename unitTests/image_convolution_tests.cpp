@@ -159,3 +159,27 @@ TEST(ImageConvolution, Gradient) {
 	reportPassFail(passfail);
 }
 
+
+// A window can be wider than the image: "wrap" tiles the image and "reflect" mirrors it (edges repeated)
+// as many times as it takes, rather than folding back once and reading out of bounds.
+TEST(ImageConvolution, BordersFoldWindowsWiderThanTheImage) {
+	for (int M : { 1, 2, 3, 7 })
+		for (int x = -5 * M - 1; x <= 5 * M + 1; x++)
+		{
+			int tiled = ((x % M) + M) % M;
+			int mirrored = ((x % (2 * M)) + 2 * M) % (2 * M);
+			if (mirrored >= M) mirrored = 2 * M - 1 - mirrored;
+			EXPECT_EQ(ndl::_wrap(M, x), tiled) << "M=" << M << " x=" << x;
+			EXPECT_EQ(ndl::_reflect(M, x), mirrored) << "M=" << M << " x=" << x;
+		}
+
+	std::vector<int> data{ 10, 20, 30 };
+	Image<int, 1> img(data.data(), { 3 });
+	std::vector<int> taps(17, 1);
+	Image<int, 1> wide(taps.data(), { 17 });
+	OwnedImage<int, 1> out(std::array<int, 1>{3});
+	ndl::convolve(img, out, wide, BorderMode::Reflect); // ...30 30 20 10 | 10 20 30 | 30 20 10 10...
+	EXPECT_EQ(out(0), 350);
+	ndl::convolve(img, out, wide, BorderMode::Wrap);
+	EXPECT_EQ(out(1), 340);
+}

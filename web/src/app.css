@@ -13,3 +13,12 @@
   color: #222;
   color-scheme: light;
 }
+
+.options h3 {
+  margin: 1em 0 0.2em;
+  font-size: 1em;
+}
+
+.options p {
+  margin: 0.2em 0;
+}

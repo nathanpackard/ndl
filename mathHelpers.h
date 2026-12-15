@@ -20,8 +20,10 @@ namespace ndl
 	static constexpr int _swapx(int valuex, int valuey, int valuez, bool swapXY, bool swapYZ, bool swapZX) { return swapXY ? ((swapZX ? (valuez) : (valuey))) : (swapZX ? (valuez) : (valuex)); }
 	static constexpr int _swapy(int valuex, int valuey, int valuez, bool swapXY, bool swapYZ, bool swapZX) { return swapXY ? (swapYZ ? (valuez) : (valuex)) : (swapYZ ? (valuez) : (valuey)); }
 	static constexpr int _swapz(int valuex, int valuey, int valuez, bool swapXY, bool swapYZ, bool swapZX) { return swapYZ ? (swapZX ? (valuex) : (valuey)) : (swapZX ? (valuex) : (valuez)); }
-	static constexpr int _reflect(int M, int x) { return (x < 0) ? (-x - 1) : ((x >= M) ? (2 * M - x - 1) : x); }
-	static constexpr int _wrap(int M, int x) { return (x < 0) ? (x + M) : ((x >= M) ? (x - M) : x); }
+	// Both fold any x into [0, M), however far out it is: a window can be wider than the image. M must be above 0.
+	// _wrap tiles the image (period M); _reflect mirrors it, edges repeated (period 2M: 0..M-1, M-1..0).
+	static constexpr int _wrap(int M, int x) { return (x % M < 0) ? (x % M + M) : (x % M); }
+	static constexpr int _reflect(int M, int x) { return (_wrap(2 * M, x) < M) ? _wrap(2 * M, x) : (2 * M - 1 - _wrap(2 * M, x)); }
 	static constexpr int _clamp(int M, int x) { return (x < 0) ? 0 : ((x >= M) ? (M - 1) : x); }
 	template <class T> static constexpr auto _abs(const T & value) -> T { return (T{} < value) ? value : -value; }
     template <class T> static constexpr int _sgn(T val) { return (T(0) < val) - (val < T(0)); }

@@ -8,7 +8,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from server import sandbox
+from server import engine, sandbox
 from server.toolkits.ai_assistant import Assistant, FilesPolicy, Records
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -51,13 +51,34 @@ To make or change anything the fixed operations can't, write Python and propose 
 It runs in a sandbox with no files and no network, for at most 30 seconds. Already defined:
 - np: NumPy.
 - volume: the volume on screen, a uint8 array.
-- ndl: ndl's C++ filters through pybind11: ndl.gaussian_blur(a, sigma), ndl.median_filter(a, radius),
-  ndl.threshold(a, value). Each takes a 2D, 3D or 4D uint8 or float32 array (C-contiguous) and returns a new
-  one. ndl is None if it couldn't be built. These three are all that is bound: do the rest with NumPy.
+- ndl: ndl's C++ image processing and visualization through pybind11, listed below. ndl is None if it couldn't
+  be built. Use these rather than writing your own in NumPy. There are no file functions and no matplotlib:
+  a picture is shown by assigning it to `result`.
 Assign the new volume to `result`: 2D, 3D or 4D, at most 16 million values (48x48x48x48 is fine). bool shows
 as black and white; numbers outside 0 to 255 are scaled. The viewer's axis 0 is NumPy's LAST index, so index
 a 4D array [w, z, y, x]. print() anything you want to read back. Write the whole program in the action's
-"code" value, as one JSON string with \\n between lines. Don't only describe code the person asked you to run."""
+"code" value, as one JSON string with \\n between lines. Don't only describe code the person asked you to run.
+For color, make the LAST axis 3 (red, green, blue): (height, width, 3) or (depth, height, width, 3)."""
+
+OPTIONS = """
+
+When the person asks what you can do or what the options are, or their request is vague, tell them: the kinds
+of thing below in plain words, each with an example they could say, and the viewer's controls if they ask about
+looking around. Offer a few as choices. Don't list function names unless they want them."""
+
+
+def reference():
+    """The functions and viewer controls the assistant can tell about, made from what's really there."""
+    groups = engine.options()
+    if not groups:
+        return ""
+    lines = ["\n\nndl's functions (arrays are 2D to 4D unless said; 'same type' takes uint8, bool, float32, float64):"]
+    for group in groups:
+        lines.append(f"{group['title']} (for example: \"{group['example']}\")")
+        lines += [f"- ndl.{f}" for f in group["functions"]]
+    lines.append("The viewer's controls:")
+    lines += [f"- {line}" for line in engine.VIEWER]
+    return "\n".join(lines)
 
 
 def editable(rel):
@@ -93,7 +114,7 @@ def make_assistant(context):
             allowed_tools=("TodoWrite", "Agent", "Task", "Skill"),
             noun="folder",
         ),
-        prompt=lambda conv: PROMPT + ("" if context else API) + (PYTHON if sandbox.missing() is None else
+        prompt=lambda conv: PROMPT + ("" if context else API) + (PYTHON + reference() + OPTIONS if sandbox.missing() is None else
                                        f"\nYou can't run other code here: {sandbox.missing()}. Say so when asked."),
         providers=("ollama", "claude", "anthropic", "google", "openai"),
         preferred=("claude:", "anthropic:", "google:", "openai:", "ollama:"),
