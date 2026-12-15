@@ -40,7 +40,7 @@ For local dev/test iteration with every `assert()` in the codebase active (e.g. 
 
 ## Web App
 
-A small web app that shows a noisy sphere in ndl's viewer and runs ndl's blur, median filter and threshold on it (through pybind11 bindings in `native/`, built at start; they need a C++17 compiler and Python's development headers), with an assistant beside it. It answers only this computer. The full page is built with npm when you start it; without npm a plain page with no assistant is shown.
+An image editor in the browser, in the spirit of ImageJ, that runs all of ndl through pybind11 bindings in `native/` (built at start; they need a C++17 compiler and Python's development headers). Open your own files (PNG, JPEG, BMP, NRRD, DICOM, NumPy, raw, video; video needs ffmpeg), keeping their real data type, and save the result in the same formats. The middle is for looking: one to four views, each an image through any two axes, a plot along an axis, the histogram, or ndl's full matrix with a 3D rendering. Menus and a side panel run any ndl function from a form, and Python you write (or the assistant drafts for you to check) runs in a sandbox with no files or network. An assistant beside it knows the whole library. It answers only this computer. The full page is built with npm when you start it; without npm a plain page with no assistant is shown.
 
 ```
 pip install -r requirements.txt

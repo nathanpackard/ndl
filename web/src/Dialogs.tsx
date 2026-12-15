@@ -9,8 +9,8 @@ type Options = components["schemas"]["Options"];
 
 export const RAW_TYPES = ["uint8", "int8", "uint16", "int16", "uint32", "int32", "float32", "float64"];
 
-/** What a function asks, as ImageJ's dialogs do: its settings, then OK. */
-export function OperationDialog({ op, info, run, close }: { op: Operation; info: Info; run: (values: Record<string, string>) => Promise<void>; close: () => void }) {
+/** What a function asks, as ImageJ's dialogs do: its settings, then OK. Used in a dialog and in the Process panel. */
+export function OperationForm({ op, info, run, done, cancel }: { op: Operation; info: Info; run: (values: Record<string, string>) => Promise<void>; done: () => void; cancel?: () => void }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState("");
   const missing = op.reference && !info.reference;
@@ -19,36 +19,42 @@ export function OperationDialog({ op, info, run, close }: { op: Operation; info:
     setProblem("");
     try {
       await run(values);
-      close();
+      done();
     } catch (error) {
       setProblem((error as Error).message);
     }
   };
   return (
+    <form onSubmit={submit} className="form">
+      {op.settings.map((s) => (
+        <label key={s.name}>
+          <span>{s.name}</span>
+          {s.choices.length ? (
+            <select value={values[s.name] ?? s.default} onChange={(e) => setValues({ ...values, [s.name]: e.target.value })}>
+              {s.choices.map((c) => <option key={c}>{c}</option>)}
+            </select>
+          ) : (
+            <input value={values[s.name] ?? s.default} onChange={(e) => setValues({ ...values, [s.name]: e.target.value })} />
+          )}
+        </label>
+      ))}
+      {!op.settings.length && <p className="muted">No settings.</p>}
+      <p className="muted"><code>{op.doc}</code></p>
+      {op.note && <p className="muted">{op.note}</p>}
+      {missing && <p className="error">This compares two images. Keep one as the second image (Edit menu, or the Files panel), then open the other.</p>}
+      {problem && <p className="error" role="alert">{problem}</p>}
+      <div className="buttons">
+        {cancel && <button type="button" className="btn" onClick={cancel}>Cancel</button>}
+        <button className="btn accent" disabled={missing}>{cancel ? "OK" : "Run"}</button>
+      </div>
+    </form>
+  );
+}
+
+export function OperationDialog({ op, info, run, close }: { op: Operation; info: Info; run: (values: Record<string, string>) => Promise<void>; close: () => void }) {
+  return (
     <Dialog title={op.name} onClose={close}>
-      <form onSubmit={submit} className="form">
-        {op.settings.map((s) => (
-          <label key={s.name}>
-            <span>{s.name}</span>
-            {s.choices.length ? (
-              <select value={values[s.name] ?? s.default} onChange={(e) => setValues({ ...values, [s.name]: e.target.value })}>
-                {s.choices.map((c) => <option key={c}>{c}</option>)}
-              </select>
-            ) : (
-              <input value={values[s.name] ?? s.default} onChange={(e) => setValues({ ...values, [s.name]: e.target.value })} />
-            )}
-          </label>
-        ))}
-        {!op.settings.length && <p className="muted">No settings.</p>}
-        <p className="muted"><code>{op.doc}</code></p>
-        {op.note && <p className="muted">{op.note}</p>}
-        {missing && <p className="error">This compares two images. Use Edit ▸ Keep as second image on one, then open the other.</p>}
-        {problem && <p className="error" role="alert">{problem}</p>}
-        <div className="buttons">
-          <button type="button" className="btn" onClick={close}>Cancel</button>
-          <button className="btn accent" disabled={missing}>OK</button>
-        </div>
-      </form>
+      <OperationForm op={op} info={info} run={run} done={close} cancel={close} />
     </Dialog>
   );
 }

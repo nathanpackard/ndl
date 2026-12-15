@@ -112,3 +112,21 @@
 .props th { text-align: left; padding: 2px 14px 2px 0; color: var(--muted); font-weight: normal; }
 .help h4 { margin: .9em 0 .2em; }
 .help p { margin: .2em 0; }
+
+/* the side panels */
+.pane h3 { margin: 1em 0 .3em; font-size: .95rem; }
+.pane > h3:first-child { margin-top: 0; }
+.pane p { margin: .25em 0; }
+.pane input[type="search"] { width: 100%; margin-bottom: .5rem; }
+.pane ul.plain { list-style: none; margin: 0; padding: 0; }
+.pane ul.plain li { padding: 1px 0; }
+.pane .link.on { font-weight: 600; }
+.pane details { margin: .2rem 0; }
+.pane summary { cursor: pointer; font-weight: 600; }
+.pane .chosen { border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin: 0 0 .6rem; background: var(--hl-block); }
+.pane .chosen .row { justify-content: space-between; }
+.pane .form > label { grid-template-columns: 1fr 1fr; }
+.pane .history { margin: .2rem 0; padding-left: 1.4rem; font-size: .85rem; }
+.pane pre { margin: 0; white-space: pre-wrap; font-size: .8rem; max-height: 40vh; overflow: auto; }
+.shell-panel { width: min(400px, 80vw); }
+.dialog-float { right: 480px; }

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "./api/schema";
 import { HelpDialog, OperationDialog, PropertiesDialog, RawDialog, ScriptDialog, WindowDialog } from "./Dialogs";
 import { MenuBar, type Item, type MenuSpec } from "./Menu";
+import { FilesPane, LogPane, ProcessPane } from "./Panes";
 import { operations, type Step } from "./operations";
 import { startingViews, ViewWindow, type Shared, type Tool, type ViewState } from "./Views";
 import { autoWindow, LUTS, parseVolume, type Volume } from "./volume";
@@ -64,7 +65,6 @@ export function App() {
   const [groups, setGroups] = useState<Group[]>([]);
   const [dialog, setDialog] = useState<Pending | null>(null);
   const [code, setCode] = useState(DRAFT);
-  const [showLog, setShowLog] = useState(false);
   const [dropping, setDropping] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const cursorNow = useRef<number[]>([]);
@@ -246,7 +246,6 @@ export function App() {
         ...Object.entries(LAYOUTS).map(([id, [label]]) => ({ label, checked: layout === id, run: () => setLayout(id) })),
         { rule: true },
         { label: "Reset the views", run: () => data && setViews(startingViews(data.vol.dim)) },
-        { label: "Log", checked: showLog, run: () => setShowLog(!showLog) },
       ],
     },
     { title: "Help", items: [{ label: "What can I do here?", run: () => setDialog({ kind: "help" }) }] },
@@ -300,6 +299,19 @@ export function App() {
           icon: "🤖",
           content: <AssistantPanel context={onScreen} actions={actions} suggestions={["What can you do?", "What am I looking at?", "Clean up the noise", "Draft a script to find the edges"]} />,
         },
+        {
+          id: "files",
+          label: "Files",
+          icon: "📂",
+          content: <FilesPane info={info} busy={busy} open={() => picker.current?.click()} saveAs={saveAs} post={post} />,
+        },
+        {
+          id: "process",
+          label: "Process",
+          icon: "🧪",
+          content: <ProcessPane groups={groups} info={info} run={(name, values) => run({ op: "run", name, values })} script={() => setDialog({ kind: "script" })} />,
+        },
+        { id: "log", label: "Log", icon: "📜", badge: error ? "!" : 0, content: <LogPane info={info} error={error} /> },
       ]}
     >
       <div
@@ -331,22 +343,15 @@ export function App() {
           {shared && shown.map((v) => <ViewWindow key={v.id} shared={shared} view={v} patch={patch(v.id)} active={active === v.id} focus={() => setActive(v.id)} close={() => closeView(v.id)} />)}
           {!shared && <p className="muted pad">Loading…</p>}
         </div>
-        {showLog && (
-          <div className="log">
-            <header><strong>Log</strong><button className="x" aria-label="Close the log" onClick={() => setShowLog(false)}>×</button></header>
-            <pre>{[info?.history.map((h, i) => `${i + 1}. ${h}`).join("\n"), info?.output].filter(Boolean).join("\n\n")}</pre>
-          </div>
-        )}
         <footer className="status">
           <span className="readout">{hover || (info?.output ? "Done: see the log for what it printed." : "")}</span>
-          <button className="link" onClick={() => setShowLog(!showLog)}>Log</button>
         </footer>
         {dialog?.kind === "operation" && info && <OperationDialog op={dialog.op} info={info} run={dialog.run} close={() => setDialog(null)} />}
         {dialog?.kind === "raw" && <RawDialog names={dialog.files.map((f) => f.name)} close={() => setDialog(null)} go={(r) => { const files = dialog.files; setDialog(null); upload(files, r); }} />}
         {dialog?.kind === "window" && data && <WindowDialog vol={data.vol} window={win} set={setWin} auto={() => setWin(autoWindow(data.vol))} close={() => setDialog(null)} />}
         {dialog?.kind === "properties" && info && data && <PropertiesDialog info={info} vol={data.vol} color={color} close={() => setDialog(null)} />}
         {dialog?.kind === "help" && <HelpDialog options={options} close={() => setDialog(null)} />}
-        {dialog?.kind === "script" && <ScriptDialog code={code} setCode={setCode} busy={busy} python={python} close={() => setDialog(null)} run={async () => { await run({ op: "python", title: "my script", code }); setShowLog(true); }} />}
+        {dialog?.kind === "script" && <ScriptDialog code={code} setCode={setCode} busy={busy} python={python} close={() => setDialog(null)} run={() => run({ op: "python", title: "my script", code })} />}
       </div>
     </AppShell>
   );
