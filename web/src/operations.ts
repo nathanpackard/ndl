@@ -21,7 +21,8 @@ const program = (code: unknown): string => {
   return text;
 };
 
-export function operations(run: (step: Step) => Promise<void>, python = false): Action[] {
+/** `draft` receives a program the assistant proposes: it opens in the script editor to be read, changed and run. */
+export function operations(run: (step: Step) => Promise<void>, python = false, draft?: (title: string, code: string) => void): Action[] {
   const action = (name: string, description: string, fields: Record<string, string>, say: (step: any) => string, step: (v: Record<string, unknown>) => Step): Action => ({
     name,
     description,
@@ -38,7 +39,8 @@ export function operations(run: (step: Step) => Promise<void>, python = false): 
 
   const code: Action = {
     name: "python",
-    description: "Run Python (np, ndl, volume, reference; assign the new volume to result) in a sandbox.",
+    description:
+      "Draft a Python program (np, ndl, volume, reference; assign the new volume to result). It opens in the script editor for the person to read, change and run in a sandbox.",
     fields: { title: "a few words saying what it does", code: "the whole program, as a string" },
     describe: (v) => {
       try {
@@ -46,10 +48,13 @@ export function operations(run: (step: Step) => Promise<void>, python = false): 
       } catch (e) {
         return e as Error;
       }
-      return `Run Python: ${String(v.title ?? "code").slice(0, 100)}`;
+      return `Open a Python draft in the editor: ${String(v.title ?? "code").slice(0, 100)}`;
     },
     preview: (v) => program(v.code),
-    run: (v) => run({ op: "python", title: String(v.title ?? "code").slice(0, 100), code: program(v.code) }),
+    run: (v) =>
+      draft
+        ? draft(String(v.title ?? "code").slice(0, 100), program(v.code))
+        : run({ op: "python", title: String(v.title ?? "code").slice(0, 100), code: program(v.code) }),
   };
 
   return [

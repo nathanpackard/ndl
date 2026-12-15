@@ -5,29 +5,110 @@
   --ai-card: var(--surface);
 }
 
-/* the viewer draws its labels for a light background */
-.viewer {
-  overflow: auto;
-  padding: 1em;
-  background: #fff;
-  color: #222;
-  color-scheme: light;
-}
+/* an image editor: the page is the editor, with no margins around it */
+.shell-main, .shell-main.wide { max-width: none; padding: 0; }
+.shell-docked { gap: 0; }
+.shell-side { top: 0; margin-top: 0; height: calc(100vh - 37px); }
+.shell-bar { min-height: 36px; padding: 4px 12px; }
+.shell-brand { font: 600 1rem var(--sans); }
 
-.options h3 {
-  margin: 1em 0 0.2em;
-  font-size: 1em;
+.editor {
+  --pane: color-mix(in srgb, var(--surface) 70%, var(--bg));
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 37px);
+  min-width: 0;
+  font-size: 13px;
+  background: var(--bg);
+  position: relative;
 }
+.editor.dropping::after { content: "Drop files to open"; position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 25%, transparent); font-size: 1.4rem; pointer-events: none; z-index: 30; }
+.editor .pad { padding: 1rem; }
+.editor button, .editor select, .editor input { font-size: 13px; }
+.editor select, .editor input:not([type="range"]):not([type="checkbox"]) { padding: 2px 5px; border-radius: 4px; }
+.editor .btn { padding: 3px 12px; border-radius: 4px; }
+.editor .alert { margin: 0; padding: 4px 10px; background: color-mix(in srgb, var(--bad) 14%, var(--surface)); color: var(--bad); }
+.editor .error { color: var(--bad); }
 
-.options p {
-  margin: 0.2em 0;
-}
+/* the menu bar */
+.menubar { display: flex; background: var(--surface); border-bottom: 1px solid var(--line); padding: 0 4px; }
+.menu { position: relative; }
+.menu > button { border: 0; background: none; padding: 4px 10px; cursor: pointer; }
+.menu > button:hover, .menu.open > button { background: var(--hl-block); }
+.menu-list { position: absolute; z-index: 40; top: 100%; left: 0; min-width: 210px; margin: 0; padding: 3px 0; list-style: none; background: var(--surface); border: 1px solid var(--line); box-shadow: 0 4px 14px rgba(0, 0, 0, .18); }
+.menu-list .menu-list { top: -4px; left: 100%; display: none; }
+.menu-list li { position: relative; }
+.menu-list li.has-sub:hover > .menu-list { display: block; }
+.menu-list li > button { display: flex; width: 100%; gap: 6px; border: 0; background: none; padding: 3px 10px 3px 4px; text-align: left; cursor: pointer; align-items: center; }
+.menu-list li > button:hover:enabled { background: var(--accent); color: var(--accent-ink); }
+.menu-list li > button:disabled { color: var(--muted); cursor: default; }
+.menu-list .tick { width: 14px; text-align: center; }
+.menu-list .label { flex: 1; white-space: nowrap; }
+.menu-list .short { color: var(--muted); font-size: 11px; }
+.menu-list li > button:hover:enabled .short { color: inherit; }
+.menu-list hr { margin: 3px 0; border: 0; border-top: 1px solid var(--line); }
 
-.tools textarea {
-  width: 100%;
-  font-family: ui-monospace, monospace;
-}
+/* the tool bar */
+.toolbar { display: flex; align-items: center; gap: 3px; padding: 3px 6px; background: var(--pane); border-bottom: 1px solid var(--line); }
+.toolbar .tool { min-width: 30px; height: 26px; border: 1px solid transparent; border-radius: 4px; background: none; cursor: pointer; }
+.toolbar .tool:hover:enabled { border-color: var(--line); background: var(--surface); }
+.toolbar .tool.on { border-color: var(--accent); background: var(--hl-block); }
+.toolbar .tool:disabled { opacity: .4; cursor: default; }
+.toolbar .sep { width: 1px; align-self: stretch; margin: 2px 5px; background: var(--line); }
+.toolbar .grow { flex: 1; }
+.toolbar .info, .status { color: var(--muted); }
+.toolbar .inline { display: flex; gap: 5px; align-items: center; }
 
-.tools input {
-  width: 9em;
-}
+/* the views */
+.workspace { flex: 1; min-height: 0; display: grid; gap: 4px; padding: 4px; background: color-mix(in srgb, var(--bg) 85%, #000); }
+.workspace.l1 { grid-template: 1fr / 1fr; }
+.workspace.l2h { grid-template: 1fr / 1fr 1fr; }
+.workspace.l2v { grid-template: 1fr 1fr / 1fr; }
+.workspace.l3 { grid-template: 1fr 1fr / 1.4fr 1fr; }
+.workspace.l3 > :first-child { grid-row: span 2; }
+.workspace.l4 { grid-template: 1fr 1fr / 1fr 1fr; }
+.view-window { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface); border: 1px solid var(--line); }
+.view-window.active { border-color: var(--accent); }
+.view-window > header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 5px; background: var(--pane); border-bottom: 1px solid var(--line); }
+.view-window > header label { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); }
+.view-window > header .x, .log .x, .dialog .x { margin-left: auto; border: 0; background: none; font-size: 17px; line-height: 1; cursor: pointer; color: var(--muted); }
+.view-body { flex: 1; min-height: 0; display: flex; }
+.view-window > footer { display: flex; flex-direction: column; gap: 2px; padding: 3px 6px; border-top: 1px solid var(--line); background: var(--pane); }
+.axis-slider { display: grid; grid-template-columns: 62px 1fr 64px; align-items: center; gap: 6px; }
+.axis-slider span { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.slice-box { flex: 1; min-width: 0; overflow: auto; display: grid; background: #1c1c1c; }
+.slice-stage { position: relative; margin: auto; line-height: 0; }
+.slice-stage canvas { image-rendering: pixelated; display: block; }
+.slice-box.tool-pointer .slice-stage { cursor: crosshair; }
+.slice-box.tool-zoom .slice-stage { cursor: zoom-in; }
+.slice-box.tool-hand .slice-stage { cursor: grab; }
+.cross { position: absolute; pointer-events: none; background: rgba(255, 220, 0, .8); }
+.cross.across { top: 0; bottom: 0; width: 1px; }
+.cross.down { left: 0; right: 0; height: 1px; }
+.plot-box { flex: 1; min-width: 0; position: relative; color: var(--ink); }
+.plot-box canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+/* the full viewer draws its labels for a light background */
+.matrix-box { flex: 1; min-width: 0; overflow: auto; padding: .6em; background: #fff; color: #222; color-scheme: light; }
+
+.log { max-height: 30%; display: flex; flex-direction: column; background: var(--surface); border-top: 1px solid var(--line); }
+.log > header { display: flex; padding: 2px 8px; background: var(--pane); }
+.log pre { margin: 0; padding: 6px 10px; overflow: auto; font: 12px ui-monospace, monospace; white-space: pre-wrap; }
+.status { display: flex; align-items: center; gap: 10px; padding: 2px 8px; border-top: 1px solid var(--line); background: var(--pane); min-height: 22px; font-size: 12px; }
+.status .readout { flex: 1; font-variant-numeric: tabular-nums; }
+
+/* dialogs */
+.dialog-back { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(0, 0, 0, .35); }
+.dialog-float { position: fixed; right: 410px; bottom: 40px; z-index: 50; }
+.dialog { min-width: 340px; max-width: min(520px, 92vw); max-height: 88vh; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 8px 30px rgba(0, 0, 0, .3); }
+.dialog.wide { width: min(760px, 92vw); max-width: none; }
+.dialog > header { display: flex; align-items: center; padding: 6px 10px; background: var(--pane); border-bottom: 1px solid var(--line); border-radius: 6px 6px 0 0; }
+.dialog-body { padding: 10px 14px; overflow: auto; }
+.form { display: flex; flex-direction: column; gap: 8px; }
+.form > label { display: grid; grid-template-columns: 150px 1fr auto; align-items: center; gap: 8px; }
+.form > label > span { color: var(--muted); }
+.form .code, .code { width: 100%; font: 12px ui-monospace, monospace; }
+.buttons { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 6px; }
+.props { border-collapse: collapse; }
+.props th { text-align: left; padding: 2px 14px 2px 0; color: var(--muted); font-weight: normal; }
+.help h4 { margin: .9em 0 .2em; }
+.help p { margin: .2em 0; }
