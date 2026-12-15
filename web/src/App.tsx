@@ -26,6 +26,7 @@ const LAYOUTS: Record<string, [string, number]> = {
   l2v: ["Two stacked", 2],
   l3: ["Three (one large)", 3],
   l4: ["Four (2 × 2)", 4],
+  l6: ["Six (3 × 2)", 6],
 };
 const SAVE_AS = ["npy", "nrrd", "raw", "png", "bmp", "mp4"];
 const DRAFT = "# volume is the image on screen\nresult = ndl.gaussian_blur(volume, 1)\n";
@@ -38,7 +39,9 @@ interface Saved {
 /** The layout last used, kept in this browser. */
 function remembered(): Saved | null {
   try {
-    return JSON.parse(localStorage.getItem("ndl.layout") ?? "null");
+    const saved = JSON.parse(localStorage.getItem("ndl.layout") ?? "null") as Saved | null;
+    // an earlier version's views (no projection, other kinds) are started afresh
+    return saved && saved.views?.length === 6 && saved.views.every((v) => ["slice", "projection", "plot", "histogram"].includes(v.kind) && v.angles) ? saved : null;
   } catch {
     return null;
   }
@@ -54,7 +57,7 @@ export function App() {
   const [data, setData] = useState<{ vol: Volume; buffer: ArrayBuffer } | null>(null);
   const [cursor, setCursor] = useState<number[]>([]);
   const [win, setWin] = useState<[number, number]>([0, 255]);
-  const [layout, setLayout] = useState(remembered()?.layout ?? "l2h");
+  const [layout, setLayout] = useState(remembered()?.layout ?? "l6");
   const [views, setViews] = useState<ViewState[]>(remembered()?.views ?? startingViews(3));
   const [active, setActive] = useState(1);
   const [tool, setTool] = useState<Tool>("pointer");
@@ -81,7 +84,11 @@ export function App() {
       setData({ vol, buffer });
       setCursor((old) => (old.length === vol.dim && old.every((x, k) => x < vol.extent[k]) ? old : vol.extent.map((n) => n >> 1)));
       setWin(about.data.dtype === "uint8" ? [vol.min, vol.max] : autoWindow(vol));
-      setViews((old) => (old.every((v) => v.h < vol.dim && v.v < vol.dim) && old.length === 4 ? old : startingViews(vol.dim)));
+      setViews((old) => {
+        const flat = vol.dim - (about.data.color ? 1 : 0) < 3;
+        const fits = old.length === 6 && old.every((v) => v.h < vol.dim && v.v < vol.dim && v.d < vol.dim && !(flat && v.kind === "projection"));
+        return fits ? old : startingViews(vol.dim, about.data.color);
+      });
     } catch (e) {
       setError(`The viewer couldn't draw this: ${(e as Error).message}`);
     }
@@ -245,7 +252,7 @@ export function App() {
       items: [
         ...Object.entries(LAYOUTS).map(([id, [label]]) => ({ label, checked: layout === id, run: () => setLayout(id) })),
         { rule: true },
-        { label: "Reset the views", run: () => data && setViews(startingViews(data.vol.dim)) },
+        { label: "Reset the views", run: () => data && setViews(startingViews(data.vol.dim, color)) },
       ],
     },
     { title: "Help", items: [{ label: "What can I do here?", run: () => setDialog({ kind: "help" }) }] },
@@ -270,7 +277,7 @@ export function App() {
   const closeView = (id: number) => {
     if (shown.length === 1) return;
     setViews((vs) => [...vs.filter((v) => v.id !== id), ...vs.filter((v) => v.id === id)]);
-    setLayout(["l1", "l1", "l2h", "l3"][shown.length - 1]);
+    setLayout(["l1", "l1", "l2h", "l3", "l4", "l4"][shown.length - 1]);
   };
 
   const onScreen = () =>
@@ -340,7 +347,7 @@ export function App() {
         {error && <p className="alert" role="alert">{error} <button className="link" onClick={() => setError("")}>Dismiss</button></p>}
         {info && !engine && <p className="alert">ndl's filters are off: they couldn't be built. They need a C++ compiler and Python's development headers.</p>}
         <div className={`workspace ${layout}`}>
-          {shared && shown.map((v) => <ViewWindow key={v.id} shared={shared} view={v} patch={patch(v.id)} active={active === v.id} focus={() => setActive(v.id)} close={() => closeView(v.id)} />)}
+          {shared && shown.map((v) => <ViewWindow key={v.id} shared={shared} view={v} patch={patch(v.id)} active={active === v.id} focus={() => setActive(v.id)} close={() => closeView(v.id)} maximize={() => { setViews((vs) => [...vs.filter((x) => x.id === v.id), ...vs.filter((x) => x.id !== v.id)]); setLayout("l1"); }} />)}
           {!shared && <p className="muted pad">Loading…</p>}
         </div>
         <footer className="status">

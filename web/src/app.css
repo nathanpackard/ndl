@@ -67,8 +67,9 @@
 .workspace.l3 { grid-template: 1fr 1fr / 1.4fr 1fr; }
 .workspace.l3 > :first-child { grid-row: span 2; }
 .workspace.l4 { grid-template: 1fr 1fr / 1fr 1fr; }
-.view-window { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface); border: 1px solid var(--line); }
-.view-window.active { border-color: var(--accent); }
+.workspace.l6 { grid-template: 1fr 1fr / 1fr 1fr 1fr; }
+.view-window { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface); border: 3px solid var(--line); }
+.view-window.active { box-shadow: 0 0 0 2px var(--accent); }
 .view-window > header { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 5px; background: var(--pane); border-bottom: 1px solid var(--line); }
 .view-window > header label { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); }
 .view-window > header .x, .log .x, .dialog .x { margin-left: auto; border: 0; background: none; font-size: 17px; line-height: 1; cursor: pointer; color: var(--muted); }
@@ -130,3 +131,22 @@
 .pane pre { margin: 0; white-space: pre-wrap; font-size: .8rem; max-height: 40vh; overflow: auto; }
 .shell-panel { width: min(400px, 80vw); }
 .dialog-float { right: 480px; }
+
+/* axes keep one color wherever they appear */
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.slice-stage .edge { position: absolute; font: bold 11px ui-monospace, monospace; line-height: 1.2; padding: 0 3px; background: rgba(0, 0, 0, .55); pointer-events: none; }
+.edge.bottom-left { left: 0; bottom: 0; }
+.edge.bottom-right { right: 0; bottom: 0; }
+.edge.top-left { left: 0; top: 0; }
+.edge.mid-left { left: 0; bottom: 18px; }
+.axis-slider b { font-weight: 600; }
+
+.projection { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #1c1c1c; }
+.projection-stage { flex: 1; min-height: 0; position: relative; cursor: grab; }
+.projection-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.projection-stage canvas + canvas { pointer-events: none; }
+.projection-controls { padding: 3px 8px; background: var(--pane); border-top: 1px solid var(--line); }
+.projection-controls summary { cursor: pointer; color: var(--muted); }
+.projection-controls .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 12px; padding-top: 4px; }
+.projection-controls label { display: grid; grid-template-columns: 56px 1fr; align-items: center; gap: 6px; color: var(--muted); }
+.projection-controls .btn { grid-column: span 2; justify-self: start; }
