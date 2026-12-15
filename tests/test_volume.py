@@ -1,4 +1,6 @@
 """The volume operations, their limits, and ndl's filters through the Python bindings."""
+import io
+import shutil
 import struct
 import unittest
 from pathlib import Path
@@ -36,6 +38,138 @@ class Volume(unittest.TestCase):
             reply = self.step(op="gaussian_blur")
         self.assertEqual(reply.status_code, 503)
         self.assertIn("couldn't be built", reply.json()["detail"])
+
+
+@unittest.skipIf(sandbox.missing() or engine.ndl is None, "needs the sandbox and ndl's bindings")
+class Portal(unittest.TestCase):
+    """Opening files, running ndl's functions, and taking the result away."""
+
+    def setUp(self):
+        self.client = TestClient(make_app(None))
+
+    def run_step(self, **body):
+        reply = self.client.post("/api/volume/step", json=body)
+        self.assertEqual(reply.status_code, 200, f"{body}: {reply.text}")
+        return reply.json()
+
+    def python(self, code):
+        return self.run_step(op="python", title="t", code=code)
+
+    def load(self, name, body, **query):
+        reply = self.client.post("/api/volume/load", params={"name": name, **query}, content=body)
+        self.assertEqual(reply.status_code, 200, f"{name}: {reply.text}")
+        return reply.json()
+
+    def export(self, kind):
+        reply = self.client.get("/api/volume/export", params={"format": kind})
+        self.assertEqual(reply.status_code, 200, f"{kind}: {reply.text[:500]}")
+        return reply.content
+
+    def volume(self):
+        data = self.client.get("/api/volume/data").content
+        kinds = {0: np.uint8, 2: np.uint16, 3: np.int16, 5: np.int32, 6: np.float32, 7: np.float64}
+        shape = struct.unpack(f"<{data[6]}I", data[7:7 + 4 * data[6]])[::-1]
+        return np.frombuffer(data[7 + 4 * data[6]:], kinds[data[5]]).reshape(shape)
+
+    def test_every_function_can_be_run_from_the_page(self):
+        groups = self.client.get("/api/volume/operations").json()
+        names = [o["name"] for g in groups for o in g["operations"]]
+        self.assertEqual(sorted(names), sorted(n for g in engine.ndl.groups.values() for n in g))
+        square = ("a = np.zeros((64, 64), np.uint8)\na[16:40, 20:44] = 200\n"
+                  "a += np.random.default_rng(1).integers(0, 9, a.shape).astype(np.uint8)\nresult = a")
+        flow = ("result = np.zeros((40, 50, 2), np.float32)\nresult[..., 0] = 1")
+        for name in names:
+            with self.subTest(name):
+                color = "result = np.full((30, 40, 3), 90, np.uint8)"
+                self.python(flow if name.startswith("flow_") else color if name == "reduce_channels" else square)
+                self.client.post("/api/volume/reference")
+                if name in ("back_project", "max_density_bound"):
+                    self.run_step(op="run", name="forward_project", values={"views": "20"})
+                self.run_step(op="run", name=name)
+
+    def test_a_scan_is_rebuilt_from_its_sinogram(self):
+        self.python("z, y, x = np.mgrid[:4, :64, :64]\nresult = ((x - 40) ** 2 + (y - 30) ** 2 < 100) * np.float32(1)")
+        self.run_step(op="run", name="forward_project", values={"views": "90"})
+        self.run_step(op="run", name="back_project")
+        rebuilt = self.volume()
+        side = rebuilt.shape[-1]
+        inside = rebuilt[1, side // 2 - 2, side // 2 + 8]  # where the disc is
+        self.assertGreater(inside, 0.6)
+        self.assertLess(abs(rebuilt[1, side // 2 + 15, side // 2 - 15]), 0.2)
+
+    def test_settings_are_checked(self):
+        for values in ({"sigma": "lots"}, {"border": "nowhere"}):
+            reply = self.client.post("/api/volume/step", json={"op": "run", "name": "gaussian_blur", "values": values})
+            self.assertEqual(reply.status_code, 400, reply.text)
+        self.assertEqual(self.client.post("/api/volume/step", json={"op": "run", "name": "no"}).status_code, 400)
+        reply = self.client.post("/api/volume/step", json={"op": "run", "name": "lucas_kanade_flow"})
+        self.assertIn("second image", reply.json()["detail"])
+
+    def test_files_keep_their_type_and_values_through_a_round_trip(self):
+        for dtype in ("uint8", "int16", "uint16", "int32", "float32", "float64"):
+            a = (np.arange(3 * 5 * 7).reshape(3, 5, 7) - (0 if dtype.startswith("u") else 40)).astype(dtype)
+            self.load("a.raw", a.tobytes(), shape="3,5,7", dtype=dtype)
+            np.testing.assert_array_equal(self.volume(), a)
+            for kind in ("npy", "nrrd", "raw"):
+                saved = self.export(kind)
+                self.load(f"a.{kind}", saved, **({"shape": "3,5,7", "dtype": dtype} if kind == "raw" else {}))
+                self.assertEqual(self.volume().dtype.name, dtype, kind)
+                np.testing.assert_array_equal(self.volume(), a, kind)
+
+    def test_pictures_round_trip_gray_and_color(self):
+        gray = np.arange(20 * 24).reshape(20, 24).astype(np.uint8)
+        color = np.stack([gray, gray[::-1], 255 - gray], axis=-1)
+        for a in (gray, color):
+            buffer = io.BytesIO()
+            np.save(buffer, a)
+            for kind in ("png", "bmp"):
+                if kind == "bmp" and a.ndim == 2:
+                    continue  # ndl writes gray BMPs that it can't read back
+                self.load("a.npy", buffer.getvalue())
+                self.load(f"a.{kind}", self.export(kind))
+                np.testing.assert_array_equal(self.volume(), a, kind)
+
+    def test_slices_stack_and_undo_goes_back(self):
+        one = io.BytesIO()
+        np.save(one, np.full((6, 8), 7, np.int16))
+        self.load("1.npy", one.getvalue())
+        info = self.load("2.npy", one.getvalue(), append=True)
+        self.assertEqual(info["shape"], [2, 6, 8])
+        self.assertEqual(self.client.post("/api/volume/undo").json()["shape"], [6, 8])
+
+    @unittest.skipIf(shutil.which("ffmpeg") is None, "ffmpeg isn't installed")
+    def test_video_is_written_and_read(self):
+        self.python("result = np.zeros((6, 32, 48, 3), np.uint8)\nresult[..., 0] = 200")
+        info = self.load("a.mp4", self.export("mp4"))
+        self.assertEqual((info["shape"], info["color"]), ([6, 32, 48, 3], True))
+        red = self.volume()[..., 0].mean()
+        self.assertGreater(red, 150)
+
+    def test_dicom_slices_are_read_with_their_rescale(self):
+        def element(group, number, vr, value):
+            value += b"\0" * (len(value) % 2)
+            length = b"\0\0" + struct.pack("<I", len(value)) if vr in ("OB", "OW") else struct.pack("<H", len(value))
+            return struct.pack("<HH", group, number) + vr.encode() + length + value
+
+        stored = (np.arange(12 * 10, dtype=np.int16) - 20).reshape(10, 12)
+        short = lambda n: struct.pack("<H", n)
+        uid = element(2, 0x10, "UI", b"1.2.840.10008.1.2.1")
+        body = b"".join([
+            bytes(128), b"DICM", element(2, 0, "UL", struct.pack("<I", len(uid))), uid,
+            element(0x28, 2, "US", short(1)), element(0x28, 0x10, "US", short(10)), element(0x28, 0x11, "US", short(12)),
+            element(0x28, 0x100, "US", short(16)), element(0x28, 0x101, "US", short(16)),
+            element(0x28, 0x102, "US", short(15)), element(0x28, 0x103, "US", short(1)),
+            element(0x28, 0x1052, "DS", b"-1000"), element(0x28, 0x1053, "DS", b"2"),
+            element(0x7FE0, 0x10, "OW", stored.tobytes()),
+        ])
+        info = self.load("scan.dcm", body)
+        self.assertEqual((info["shape"], info["dtype"]), ([10, 12], "float32"))
+        np.testing.assert_array_equal(self.volume(), stored * 2.0 - 1000)
+
+    def test_a_broken_file_is_explained(self):
+        for name in ("a.png", "a.nrrd", "a.dcm", "a.npy", "a.txt"):
+            reply = self.client.post("/api/volume/load", params={"name": name}, content=b"not a picture")
+            self.assertEqual(reply.status_code, 400, name)
 
 
 @unittest.skipIf(sandbox.missing(), "this computer can't sandbox code")

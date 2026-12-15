@@ -5,6 +5,7 @@ export interface components {
     VolumeInfo: {
       /** slowest-moving axis first */
       shape: number[];
+      dtype: string;
       min: number;
       max: number;
       mean: number;
@@ -14,28 +15,47 @@ export interface components {
       /** whether Python can be run, sandboxed */
       python: boolean;
       /** what the last Python run printed */
-      output?: string;
+      output: string;
+      /** whether the last axis is red, green and blue */
+      color: boolean;
+      /** the second image's shape, if one is kept */
+      reference: number[] | null;
+      /** whether there's an earlier volume to go back to */
+      undo: boolean;
     };
     Step:
       | { op: "sphere"; size?: number; noise?: number }
       | { op: "gaussian_blur"; sigma?: number }
       | { op: "median_filter"; radius?: number }
       | { op: "threshold"; value?: number }
-      | { op: "python"; title?: string; code: string };
+      | { op: "python"; title?: string; code: string }
+      | { op: "run"; name: string; values?: Record<string, string> };
+    Options: {
+      groups: { title: string; example: string; functions: string[] }[];
+      viewer: string[];
+    };
+    OperationGroup: {
+      title: string;
+      operations: {
+        name: string;
+        doc: string;
+        note: string;
+        reference: boolean;
+        settings: { name: string; default: string; choices: string[] }[];
+      }[];
+    };
   };
 }
 
+type Json<T> = { responses: { 200: { content: { "application/json": T } } } };
+type Info = Json<components["schemas"]["VolumeInfo"]>;
+
 export interface paths {
-  "/api/volume": {
-    get: { responses: { 200: { content: { "application/json": components["schemas"]["VolumeInfo"] } } } };
-  };
-  "/api/volume/data": {
-    get: { responses: { 200: { content: { "application/octet-stream": string } } } };
-  };
-  "/api/volume/step": {
-    post: {
-      requestBody: { content: { "application/json": components["schemas"]["Step"] } };
-      responses: { 200: { content: { "application/json": components["schemas"]["VolumeInfo"] } } };
-    };
-  };
+  "/api/volume": { get: Info };
+  "/api/volume/data": { get: { responses: { 200: { content: { "application/octet-stream": unknown } } } } };
+  "/api/volume/options": { get: Json<components["schemas"]["Options"]> };
+  "/api/volume/operations": { get: Json<components["schemas"]["OperationGroup"][]> };
+  "/api/volume/step": { post: Info & { requestBody: { content: { "application/json": components["schemas"]["Step"] } } } };
+  "/api/volume/undo": { post: Info };
+  "/api/volume/reference": { post: Info };
 }

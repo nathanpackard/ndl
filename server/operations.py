@@ -90,7 +90,8 @@ OPERATIONS = {
     "bar_chart": Operation("counts, low, high = ndl.histogram(volume, {bins})\nprint('values', low, 'to', high)\n"
                            "result = ndl.bar_chart(counts, {width}, {height})",
                            [whole("bins", 128), whole("width", 512), whole("height", 256)], note="A histogram, drawn."),
-    "reduce_channels": Operation("result = ndl.reduce_channels(volume, {mode})",
+    "reduce_channels": Operation("if volume.ndim < 3:\n    raise ValueError('This needs channels on the last axis, "
+                                 "such as a color picture.')\nresult = ndl.reduce_channels(volume, {mode})",
                                  [choice("mode", "mean", "sum", "max", "magnitude", "phase", "rgb")],
                                  note="Reduces the last axis."),
     "to_displayable": Operation("result = ndl.to_displayable(volume, {bias})", [num("bias", 0)]),

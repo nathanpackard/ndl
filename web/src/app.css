@@ -22,3 +22,12 @@
 .options p {
   margin: 0.2em 0;
 }
+
+.tools textarea {
+  width: 100%;
+  font-family: ui-monospace, monospace;
+}
+
+.tools input {
+  width: 9em;
+}

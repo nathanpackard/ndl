@@ -38,7 +38,7 @@ export function operations(run: (step: Step) => Promise<void>, python = false): 
 
   const code: Action = {
     name: "python",
-    description: "Run Python (np, ndl, volume; assign the new volume to result) in a sandbox.",
+    description: "Run Python (np, ndl, volume, reference; assign the new volume to result) in a sandbox.",
     fields: { title: "a few words saying what it does", code: "the whole program, as a string" },
     describe: (v) => {
       try {
@@ -78,9 +78,9 @@ export function operations(run: (step: Step) => Promise<void>, python = false): 
     action(
       "threshold",
       "Turn the current volume black and white with ndl's threshold: white above the value.",
-      { value: "0 to 255" },
+      { value: "in the volume's own units (0 to 255 for 8-bit)" },
       (s) => `Threshold: white above ${s.value}`,
-      (v) => ({ op: "threshold", value: number("value", v.value, [0, 255, 115], true) }),
+      (v) => ({ op: "threshold", value: number("value", v.value, [-1e9, 1e9, 115]) }),
     ),
   ];
 }

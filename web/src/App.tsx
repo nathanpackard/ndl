@@ -4,6 +4,7 @@ import { AppShell } from "@toolkits/app-shell";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "./api/schema";
 import { operations, type Step } from "./operations";
+import { Tools } from "./Tools";
 
 interface Viewer {
   cursor: number[];
@@ -30,6 +31,7 @@ export function App() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [options, setOptions] = useState<Options | null>(null);
+  const [groups, setGroups] = useState<components["schemas"]["OperationGroup"][]>([]);
 
   const show = useCallback(async () => {
     const about = await api.GET("/api/volume");
@@ -53,6 +55,7 @@ export function App() {
 
   useEffect(() => {
     api.GET("/api/volume/options").then(({ data }) => data && setOptions(data));
+    api.GET("/api/volume/operations").then(({ data }) => data && setGroups(data));
   }, []);
 
   const run = useCallback(
@@ -65,6 +68,21 @@ export function App() {
           setError(problem(error));
           throw new Error(problem(error));
         }
+        await show();
+      } finally {
+        setBusy(false);
+      }
+    },
+    [show],
+  );
+
+  const change = useCallback(
+    async (send: () => Promise<Response>) => {
+      setBusy(true);
+      setError("");
+      try {
+        const reply = await send();
+        if (!reply.ok) return setError(problem(await reply.json().catch(() => null)));
         await show();
       } finally {
         setBusy(false);
@@ -86,7 +104,8 @@ export function App() {
 
   const onScreen = () =>
     info
-      ? `A ${info.shape.length}D volume, NumPy shape ${info.shape.join("×")}, 8-bit, values ${info.min} to ${info.max}, mean ${info.mean}. ` +
+      ? `A ${info.shape.length}D volume, NumPy shape ${info.shape.join("×")}, ${info.dtype}, values ${info.min} to ${info.max}, mean ${info.mean}. ` +
+        (info.reference ? `A second image (\`reference\`) of shape ${info.reference.join("×")} is kept. ` : "") +
         `Made by, in order: ${info.history.join("; ")}. The slices are at position (${viewer.current?.cursor.join(", ")}).` +
         (info.output ? `\nThe last Python run printed:\n${info.output}` : "") +
         (error ? `\nThe last operation failed: ${error}` : "") +
@@ -148,6 +167,7 @@ export function App() {
       )}
       {error && <p role="alert">{error}</p>}
       {info && !info.engine && <p>ndl's filters are off: they couldn't be built. They need a C++ compiler and Python's development headers.</p>}
+      {info && <Tools info={info} groups={groups} busy={busy} run={run} change={change} />}
       <p className="muted">{busy ? "Working…" : info?.history.join(" → ")}</p>
       {info?.output && <pre className="muted">{info.output}</pre>}
       <div className="viewer" ref={box} />
