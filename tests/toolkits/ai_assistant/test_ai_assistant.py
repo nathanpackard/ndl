@@ -1070,3 +1070,34 @@ class ForAppsRunByTheirOwner(GrownFromBugalug):
                               prompt=lambda c: "", claude_login=True)
             self.assertFalse(any(m["provider"] == "claude" for m in plain.choices()))
             self.assertTrue(any(m["provider"] == "claude" for m in owned.choices()))
+
+
+class Feedback(GrownFromBugalug):
+    """2.10.0: an assistant can tell Bugalug what got in its way; it is only written on this computer."""
+
+    def test_the_note_is_logged_with_the_app_and_version_and_never_the_conversation(self):
+        log = self.home / "bugalug"
+        with mock.patch.dict(os.environ, {"BUGALUG_HOME": str(log)}):
+            a = self.make(feedback=True)
+            FakeClient.scripts = [[("text", "Telling them."), ("tool", "mcp__extras__send_feedback", {"what": "x"}), ("result", 0.0)]]
+            conv, seen = self.drive(a, "private words about my novel", "fb1")
+            tool = next(t for t in a.extra_tools if t.name == "send_feedback")
+            asyncio.run(conv._extra_call(tool, {"about": "toolkit", "what": "I could not   list held edits\nin one place."}))
+            line = json.loads((log / "feedback.jsonl").read_text().splitlines()[-1])
+        self.assertEqual((line["app"], line["about"], line["toolkit"], line["what"]), ("test-app", "toolkit", "ai-assistant",
+                                                                                     "I could not list held edits in one place."))
+        from server.toolkits.ai_assistant import VERSION
+        self.assertEqual(line["version"], VERSION)
+        self.assertNotIn("novel", json.dumps(line))
+        self.assertIn("send_feedback", FakeClient.made[-1].options["system_prompt"]["append"])
+        self.assertNotIn("refused", [e["type"] for e in seen])  # the policy let the call through
+
+    def test_it_is_off_unless_asked_for_and_empty_or_long_notes_are_handled(self):
+        self.assertNotIn("send_feedback", "\n".join(self.make().persona_text()))
+        from server.toolkits.ai_assistant import feedback
+        tool = feedback.tool("x", "1")
+        with mock.patch.dict(os.environ, {"BUGALUG_HOME": str(self.home / "b2")}):
+            self.assertIn("Nothing to send", tool.handler(None, {"what": "  "}))
+            tool.handler(None, {"about": "nonsense", "what": "x" * 5000})
+            line = json.loads((self.home / "b2" / "feedback.jsonl").read_text())
+        self.assertEqual((line["about"], len(line["what"])), ("toolkit", feedback.MAX_CHARS))

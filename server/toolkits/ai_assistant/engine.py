@@ -864,7 +864,7 @@ class Assistant:
                  on_edit=None, after_turn=None, before_request=None, on_usage=None, guard_secrets=True,
                  secret_patterns=(), report_style=False, carry_on=False, allowance=None, place=None,
                  watch=None, validate=None, suggest_models=False, app_requests=False,
-                 name_note=False, settings=None, claude_login=False):
+                 name_note=False, settings=None, claude_login=False, feedback=False):
         self.app, self.workdir, self.records, self.policy, self.prompt = app_id, workdir, records, policy, prompt
         self.name = name
         self.modes = modes or {"chat": "Conversation"}
@@ -889,6 +889,12 @@ class Assistant:
         self.news = (lambda conv: [*own(conv), *watch.news(conv)]) if watch else own
         # the extension points (hooks.py): extra tools, memory, a trace sink, and steps around edits and turns
         self.extra_tools, self.memory, self.trace = tuple(extra_tools), memory, trace
+        self.feedback = feedback   # may tell Bugalug what got in its way (feedback.py)
+        if feedback:
+            from . import feedback as feedback_log
+            from . import VERSION  # (the toolkit's version, told with the note)
+            self.extra_tools += (feedback_log.tool(app_id, VERSION),)
+            policy.allowed_tools = (*policy.allowed_tools, feedback_log.NAME)
         self.on_edit, self.after_turn, self.before_request, self.on_usage = on_edit, after_turn, before_request, on_usage
         self.guard_secrets, self.secret_patterns, self.report_style = guard_secrets, tuple(secret_patterns), report_style
         if unknown := set(features) - set(FEATURES):
@@ -934,6 +940,9 @@ class Assistant:
         if self.name_note:
             out.append(f"In this app you are called {self.name}, in every mode, and that is the only name the person sees: "
                        f"write \"{self.name}\" in replies and logs, and don't mention the company or software behind you.")
+        if self.feedback:
+            from .feedback import RULE as FEEDBACK_RULE
+            out.append(FEEDBACK_RULE)
         if self.suggests_models():
             out.append(MODEL_RULE)
         if self.app_requests:

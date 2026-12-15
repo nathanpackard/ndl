@@ -107,6 +107,11 @@ Every app's assistant looks and works the same, so a person who knows one knows 
 `uses` are the kinds of work a model can be chosen for (your modes). The settings decide `policy.setting`, the model per
 mode, `carry_on`, model suggestions and the cost cap for modes in `unattended_modes`; the file is read each time.
 
+## Feedback (2.10)
+
+`feedback=True` lets the assistant log a short note about a toolkit or Bugalug (`send_feedback`); it stays on this computer
+(`~/.bugalug/feedback.jsonl`, read with `bugalug feedback`). Turn it on in every app so the standard improves from all of them.
+
 ## Models and privacy
 
 The person picks: their Claude login (the owner only, when they've turned it on), Anthropic, Google or OpenAI

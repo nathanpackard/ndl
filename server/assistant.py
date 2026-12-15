@@ -122,7 +122,7 @@ def make_assistant(context):
         providers=("ollama", "claude", "anthropic", "google", "openai"),
         preferred=("claude:", "anthropic:", "google:", "openai:", "ollama:"),
         # the shared ways of every app's assistant (toolkit 2.8)
-        suggest_models=True, app_requests=True, carry_on=True, name_note=True,
+        suggest_models=True, app_requests=True, carry_on=True, name_note=True, feedback=True,
         # the person's AI settings (the panel's ⚙)
         settings=Settings(lambda: folder / ".assistant" / "settings.json", categories={"edit": "Changes to your files"},
                           uses={"chat": "Conversations"}),
