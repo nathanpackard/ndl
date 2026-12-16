@@ -69,7 +69,7 @@ describe("AssistantPanel", () => {
     });
     render(<AssistantPanel conversation="c2" />);
     expect(await screen.findByText("also fix the title")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "■ Stop" })).toBeTruthy();
     await userEvent.type(screen.getByLabelText("Message to Chef"), "and the ending");
     await userEvent.click(screen.getByRole("button", { name: "Queue" }));
     expect(await screen.findByText("and the ending")).toBeTruthy();

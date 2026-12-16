@@ -446,15 +446,18 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
           }}
         />
         <div className="ai-send-col">
-          {busy && <button type="button" className="ai-stop" onClick={stop}>Stop</button>}
           {Dictation && (
             <button type="button" className={dictating ? "ai-mic ai-mic-on" : "ai-mic"} onClick={dictate} aria-label={dictating ? "Stop dictating" : "Dictate"} title={dictating ? "Stop dictating" : "Dictate"}>
               {dictating ? "■ Stop" : "🎙 Dictate"}
             </button>
           )}
-          <button type="submit" className="ai-primary" disabled={!draft.trim()}>
-            {busy ? "Queue" : "Send"}
-          </button>
+          {busy && !draft.trim() ? (
+            <button type="button" className="ai-stop" onClick={stop} title={`Stop ${name}'s turn`}>■ Stop</button>
+          ) : (
+            <button type="submit" className="ai-primary" disabled={!draft.trim()}>
+              {busy ? "Queue" : "Send"}
+            </button>
+          )}
         </div>
       </form>
     </section>
