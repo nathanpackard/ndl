@@ -1471,6 +1471,38 @@ class DocumentsByPiece(DocumentsTheAppNames):
         self.assertEqual(self.client(a).put("/api/assistant/documents/style/piece", json={"op": "add", "index": -1, "new": "x"}).status_code, 403)
 
 
+class WhatAnotherModelIsGiven(DocumentsTheAppNames):
+    """2.23.0: imported files and document excerpts reach a model that doesn't read the context by itself."""
+
+    def test_imports_in_the_rules_are_written_out_and_stay_inside_the_context(self):
+        a = self.make()
+        root = a.workdir()
+        (root / "docs").mkdir(exist_ok=True)
+        (root / "docs/voice.md").write_text("Keep it plain. See @more.md\n")
+        (root / "docs/more.md").write_text("Short sentences.\n")
+        (root / "CLAUDE.md").write_text("Rules.\n@docs/voice.md\nMail me@docs.md and see @../outside.md and @loop.md\n")
+        (root / "loop.md").write_text("Again @loop.md\n")
+        (root.parent / "outside.md").write_text("SECRET")
+        from server.toolkits.ai_assistant import team
+        text = team.rules(root)
+        self.assertIn("Keep it plain.", text)
+        self.assertIn("Short sentences.", text)          # an import of an import (relative to the file naming it)
+        self.assertNotIn("SECRET", text)                 # never from outside the context
+        self.assertIn("me@docs.md", text)                # not an import
+        self.assertEqual(text.count("Again"), 1)         # a file that imports itself is written out once
+
+    def test_a_model_is_given_the_start_of_each_document(self):
+        a = self.make(documents=self.docs())
+        root = a.workdir()
+        (root / "docs").mkdir(exist_ok=True)
+        (root / "docs/style-guide.md").write_text("Short sentences. " * 400)
+        from server.toolkits.ai_assistant import documents
+        text = documents.excerpts(root, a.documents, each=100)
+        self.assertIn("Style (docs/style-guide.md): the first 100 characters", text)
+        self.assertLess(len(text), 400)
+        self.assertEqual(documents.excerpts(root, {"gone": "docs/none.md"}), "")
+
+
 class TeamConnections(TeamFromWritingBuddy):
     """2.22.0: a helper's outside connections, how often each helper was asked, and the checks the old Agents pane had."""
 

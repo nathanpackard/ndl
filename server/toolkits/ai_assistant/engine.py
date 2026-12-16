@@ -28,7 +28,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable, Optional
 
-from . import guard, hooks, loop, models, ollama, team
+from . import documents as documents_mod, guard, hooks, loop, models, ollama, team
 from .questions import TOLD as QUESTION_TOLD, question_cards
 from .steps import plan_steps
 from ..app_server import limits
@@ -642,7 +642,7 @@ class Conversation:
         if "files" in a.features:
             system += f" You may look at the files in {root} when the material doesn't say enough."
         system = "\n\n".join(p for p in (system, a.prompt(self), CHOICES_RULE if "choices" in a.features else "",
-                                         *a.report_text(), *a.persona_text(), team.rules(root), team.introduce(crew)) if p)
+                                         *a.report_text(), *a.persona_text(), team.rules(root), documents_mod.excerpts(root, a.documents), team.introduce(crew)) if p)
         message = "\n\n".join([*self._remembered(), *self.notes, *a.news(self),
                                *([self.context] if self.context else []), text])
         answer = lambda name, inp: self._team_call(crew, provider, root, gate, tools, name, inp)

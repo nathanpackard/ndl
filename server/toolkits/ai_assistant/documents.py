@@ -73,6 +73,18 @@ def change_piece(root, documents, name, op, index, old=None, new="", kind=None):
     path.write_text(after, encoding="utf-8")
 
 
+def excerpts(root, documents, each=3000):
+    """The start of each document, for a model that doesn't read files by itself unprompted: [text] (empty when none exists)."""
+    out = []
+    for d in listing(root, documents):
+        if d["exists"] and d["text"].strip():
+            cut = d["text"].strip()
+            more = len(cut) > each
+            out.append(f"--- {d['label']} ({d['file']}){': the first %d characters; read the file for the rest' % each if more else ''} ---\n"
+                       + cut[:each])
+    return "\n\n".join(out)
+
+
 def told(root, documents):
     """What the assistant is told about them ("" when none exists yet)."""
     found = [f"{d['label']} ({d['file']})" for d in listing(root, documents) if d["exists"] and d["text"].strip()]

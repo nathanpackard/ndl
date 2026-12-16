@@ -41,11 +41,36 @@ def _words(value):
     return [w.strip() for w in (value or "").strip("[]").split(",") if w.strip()]
 
 
+IMPORT = re.compile(r"(?<![\w@/])@((?:\.{1,2}/)?[\w][\w./-]*\.(?:md|txt))")  # Claude Code's `@path/to/file.md`
+IMPORT_DEPTH, IMPORT_TOTAL = 4, 60_000
+
+
+def _with_imports(text, base, root, depth=0, seen=(), budget=None):
+    """`text` with each `@file.md` it names (a file inside the context, relative to the file naming it) written out in place, as
+    Claude Code does, to a few levels. A name that isn't such a file, a cycle, and what is past the size cap stay as written."""
+    budget = [IMPORT_TOTAL] if budget is None else budget
+
+    def fetch(m):
+        path = (base / m.group(1)).resolve()
+        if depth >= IMPORT_DEPTH or path in seen or not path.is_file() or budget[0] <= 0:
+            return m.group(0)
+        body = _read(path, root).strip()
+        if not body:
+            return m.group(0)
+        budget[0] -= len(body)
+        inner = _with_imports(body, path.parent, root, depth + 1, (*seen, path), budget)
+        return f"{m.group(0)}\n--- imported from {path.relative_to(Path(root).resolve()).as_posix()} ---\n{inner}\n---"
+
+    return IMPORT.sub(fetch, text)
+
+
 def rules(root):
-    """The standing rules, as one text ("" when there are none)."""
+    """The standing rules, as one text ("" when there are none), with the files they import (`@file.md`) written out."""
     root = Path(root)
     files = [root / "CLAUDE.md", *sorted((root / ".claude/rules").glob("*.md"))]
-    return "\n\n".join(f"--- {f.relative_to(root)} ---\n{t}" for f in files if (t := _read(f, root).strip()))
+    budget = [IMPORT_TOTAL]
+    return "\n\n".join(f"--- {f.relative_to(root)} ---\n{_with_imports(t, f.parent, root, 0, (f.resolve(),), budget)}"
+                        for f in files if (t := _read(f, root).strip()))
 
 
 def load(root):
