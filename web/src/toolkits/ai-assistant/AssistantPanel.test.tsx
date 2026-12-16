@@ -5,6 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeServer } from "../app-server/testing";
 import { AssistantPanel } from "./AssistantPanel";
 
+const openTab = async (tab: string) => {  // ⚙, then one of its tabs
+  await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  await userEvent.click(await screen.findByRole("tab", { name: tab }));
+};
 const overview = (limit: Record<string, unknown> = { state: "ok", message: "", resets_at: null, kind: null, utilization: null }) => ({
   available: true, name: "Chef", modes: { chat: "Conversation" }, models: [], model: "", team: false, limit, conversations: [],
 });
@@ -136,11 +140,13 @@ describe("AssistantPanel", () => {
       "GET /api/assistant/conversations/{cid}": () => ({ id: "old", title: "About the ending", mode: "chat", busy: false, queue: [],
         turns: [{ time: 1, text: "Is it too sad?", cost: 0, events: [{ type: "text", text: "A little." }] }] }),
     });
-    render(<AssistantPanel context={() => "Chapter nine."} />);
-    await userEvent.click(await screen.findByRole("button", { name: "Earlier" }));
-    await userEvent.click(await screen.findByRole("button", { name: "About the ending" }));
+    const onConversation = vi.fn();
+    render(<AssistantPanel context={() => "Chapter nine."} onConversation={onConversation} />);
+    const earlier = await screen.findByLabelText("Conversations");
+    await userEvent.selectOptions(earlier, await screen.findByRole("option", { name: /About the ending/ }));
     expect(await screen.findByText("A little.")).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "What it’s told" }));
+    expect(onConversation).toHaveBeenCalledWith("old");  // the app is told which conversation is showing
+    await openTab("What’s sent");
     expect(screen.getByText("Chapter nine.")).toBeTruthy();
     expect(server.unknown).toEqual([]);
   });
@@ -155,6 +161,7 @@ describe("AssistantPanel", () => {
       "GET /api/assistant/guidance": () => files,
       "PUT /api/assistant/guidance": () => files,
       "POST /api/assistant/learned": () => files,
+      "GET /api/assistant/team": () => ({ agents: [], skills: [], nodes: [], edges: [], findings: [], connections: [], can_connect: false }),
     });
     render(<AssistantPanel conversation="c9" />);
     const keep = await screen.findByLabelText("What to keep");
@@ -163,7 +170,8 @@ describe("AssistantPanel", () => {
     await userEvent.type(keep, " Always.");
     await userEvent.click(screen.getByRole("button", { name: "Keep" }));
     expect(server.calls("POST /api/assistant/learned")[0].body).toEqual({ text: "Prefers short lines. Always." });
-    await userEvent.click(screen.getByRole("button", { name: "Guidance" }));
+    await openTab("Team");
+    await userEvent.click(await screen.findByText("Add a helper or skill, or edit one’s instructions"));
     await userEvent.click(await screen.findByRole("button", { name: "editor" }));
     await userEvent.type(screen.getByLabelText("Text of editor"), " Be brief.");
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -181,7 +189,7 @@ describe("AssistantPanel", () => {
       "PUT /api/assistant/documents": () => files,
     });
     render(<AssistantPanel />);
-    await userEvent.click(await screen.findByRole("button", { name: "Guidance" }));
+    await openTab("Guidance");
     expect(await screen.findByText("(not written yet)")).toBeTruthy();
     await userEvent.click(await screen.findByRole("button", { name: "Style guide" }));
     await userEvent.type(screen.getByLabelText("Text of Style guide"), " Plain.");
@@ -189,33 +197,81 @@ describe("AssistantPanel", () => {
     expect(server.calls("PUT /api/assistant/documents")[0].body).toEqual({ name: "style", text: "Short. Plain." });
   });
 
+  it("shows how often each helper was asked and its connections, and gives or takes one away", async () => {
+    const helper = (mcp: string[]) => ({ name: "scout", description: "Looks things up", file: ".claude/agents/scout.md", tools: ["Read"], skills: [], mcp, consulted: 3, last: 1_700_000_000 });
+    const team = (mcp: string[], can: boolean) => ({ agents: [helper(mcp)], skills: [], nodes: [{ id: "assistant", name: "Chef", kind: "assistant", layer: 0, used: 0 }], edges: [], findings: [],
+      connections: [{ name: "web", kind: "stdio", configured: true, used_by: mcp.includes("web") ? ["scout"] : [] }, { name: "docs", kind: "http", configured: true, used_by: [] }], can_connect: can });
+    let now = team([], true);
+    const server = fakeServer({
+      "GET /api/assistant": () => ({ ...overview(), team: true, guidance: true }),
+      "GET /api/assistant/team": () => now,
+      "GET /api/assistant/guidance": () => ({ helpers: true, files: [], documents: [] }),
+      "PUT /api/assistant/helpers/{name}/connections": ({ body }) => (now = team(body.give ? [body.server] : [], true)),
+    });
+    render(<AssistantPanel />);
+    await openTab("Team");
+    expect(await screen.findByText(/Asked 3 times/)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Connections" })).toBeTruthy();
+    await userEvent.click((await screen.findAllByRole("button", { name: "Settings" })).at(-1)!);
+    await userEvent.click(screen.getByLabelText(/^web/));
+    await waitFor(() => expect(server.calls("PUT /api/assistant/helpers/{name}/connections")[0].body).toEqual({ server: "web", give: true }));
+    await waitFor(() => expect((screen.getByLabelText(/^web/) as HTMLInputElement).checked).toBe(true));
+  });
+
+  it("changes a document one rule at a time when the app offers that", async () => {
+    const doc = (rules: string[]) => ({ name: "style", label: "Style guide", file: "style.md", exists: true, text: "",
+      pieces: [{ kind: "heading", level: 1, text: "Rules" }, ...rules.map((text) => ({ kind: "item", text, marker: "-" }))] });
+    let files = { helpers: false, files: [], documents: [doc(["Short sentences."])] };
+    const server = fakeServer({
+      "GET /api/assistant": () => ({ ...overview(), guidance: true }),
+      "GET /api/assistant/guidance": () => files,
+      "PUT /api/assistant/documents/{name}/piece": ({ body }) => (files = { ...files, documents: [doc([body.new])] }),
+    });
+    render(<AssistantPanel />);
+    await openTab("Guidance");
+    await userEvent.click(await screen.findByText("Style guide"));
+    expect(screen.getByText(/Short sentences\./)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Change this rule" }));
+    const box = screen.getByLabelText("Its text") as HTMLTextAreaElement;
+    await userEvent.clear(box);
+    await userEvent.type(box, "Plain words.");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(server.calls("PUT /api/assistant/documents/{name}/piece")[0].body).toEqual({ op: "change", index: 1, old: "Short sentences.", new: "Plain words." }));
+    expect(await screen.findByText(/Plain words\./)).toBeTruthy();
+  });
+
   it("draws the team, offers a fix for what looks wrong, checks a pasted skill, and saves a helper's settings", async () => {
-    const member = (name: string, more = {}) => ({ name, description: "Edits prose gently", file: `.claude/agents/${name}.md`, tools: ["Read"], skills: ["ghost"], ...more });
-    const team = { agents: [member("editor")], skills: [{ name: "check-terms", description: "Checks terms", file: "s", tools: [], skills: [] }],
+    const member = (name: string, more = {}) => ({ name, description: "Edits prose gently", file: `.claude/agents/${name}.md`, tools: ["Read"], skills: ["ghost"], mcp: [], consulted: 0, last: null, ...more });
+    const team = { agents: [member("editor")], skills: [{ name: "check-terms", description: "Checks terms", file: "s", tools: [], skills: [], mcp: [], consulted: 0, last: null }],
       nodes: [{ id: "assistant", name: "Chef", kind: "assistant", layer: 0, used: 0 }, { id: "agent:editor", name: "editor", kind: "agent", layer: 1, used: 1 },
               { id: "skill:ghost", name: "ghost", kind: "missing", layer: 2, used: 1 }, { id: "skill:check-terms", name: "check-terms", kind: "skill", layer: 2, used: 0 }],
       edges: [["assistant", "agent:editor"], ["agent:editor", "skill:ghost"]],
       findings: [{ subject: "agent:editor", level: "problem", message: "It uses a skill that doesn't exist: ghost.", advice: "Write it, or take it off.",
-                   fix: "The helper editor uses a skill called ghost, but there is none." }] };
+                   fix: "The helper editor uses a skill called ghost, but there is none." }], connections: [], can_connect: false };
     const server = fakeServer({
-      "GET /api/assistant": () => ({ ...overview(), team: true }),
+      "GET /api/assistant": () => ({ ...overview(), team: true, guidance: true }),
       "GET /api/assistant/team": () => team,
+      "GET /api/assistant/guidance": () => ({ helpers: true, files: [], documents: [] }),
       "PUT /api/assistant/helpers/{name}": () => ({ ...team, findings: [] }),
       "POST /api/assistant/skills/check": () => ({ ok: true, error: "", name: "tidy-up", description: "Tidies", lines: 1, exists: false }),
     });
     render(<AssistantPanel />);
-    await userEvent.click(await screen.findByRole("button", { name: "Team" }));
+    await openTab("Team");
     expect(await screen.findByRole("img", { name: "How the helpers and skills connect" })).toBeTruthy();
     expect(screen.getByText("ghost ✗")).toBeTruthy(); // the broken link is drawn
     await userEvent.click(screen.getByRole("button", { name: "Ask Chef to fix this" }));
     expect((screen.getByLabelText("Message to Chef") as HTMLTextAreaElement).value).toContain("uses a skill called ghost");
-    await userEvent.click(await screen.findByRole("button", { name: "Team" }));
-    await userEvent.click(await screen.findByText("Add a skill"));
-    await userEvent.type(screen.getByLabelText("The skill's SKILL.md"), "---");
+    await openTab("Team");
+    await userEvent.click(await screen.findByText("Add a helper or skill, or edit one’s instructions"));  // writing one and pasting one are the same
+    await userEvent.selectOptions(await screen.findByLabelText("Kind"), "skill");
+    await userEvent.type(screen.getByLabelText("Name"), "tidy-up");
+    await userEvent.click(screen.getByRole("button", { name: "Add" }));
+    await userEvent.type(await screen.findByLabelText("Text of tidy-up"), " Paste or write here.");
     await userEvent.click(screen.getByRole("button", { name: "Check" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Save tidy-up" }));
-    expect(server.calls("POST /api/assistant/skills/check").map((c) => c.body.dry)).toEqual([true, false]);
-    await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    expect(await screen.findByText(/tidy-up: Tidies/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(server.calls("POST /api/assistant/skills/check").map((c) => c.body.dry)).toEqual([true, false]));
+    await userEvent.click((await screen.findAllByRole("button", { name: "Settings" })).at(-1)!);  // the helper's (the ⚙ is the first)
     await userEvent.click(screen.getByLabelText("Glob"));
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(server.calls("PUT /api/assistant/helpers/{name}")[0].body).toEqual({ description: "Edits prose gently", tools: ["Read", "Glob"], skills: ["ghost"] });
@@ -245,6 +301,7 @@ describe("AssistantPanel", () => {
     const got = { categories: { small: "Small fixes", rewrite: "Rewriting" }, uses: { chat: "Conversations" },
       interactive: { small: "do", rewrite: "ask" }, unattended: { small: "do", rewrite: "never" }, models: {},
       suggest_models: true, auto_continue: true, ask_first: true, max_per_run: 5, budget_per_task: 3,
+      told: { context: true, news: true, actions: true },
       offered: [{ id: "ollama:q", label: "q (on this computer)", provider: "ollama", sends_to: "" }] };
     const server = fakeServer({
       "GET /api/assistant": () => ({ ...overview(), settings: true }),
@@ -261,6 +318,105 @@ describe("AssistantPanel", () => {
     expect(sent.models).toEqual({ chat: "ollama:q" });
     expect(await screen.findByText("Settings saved")).toBeTruthy();
     expect(server.unknown).toEqual([]);
+  });
+
+  it("one conversations drop-down: New conversation first, earlier ones grouped by day, other modes marked", async () => {
+    const now = Date.now() / 1000;
+    const server = fakeServer({
+      "GET /api/assistant": () => ({ ...overview(), modes: { chat: "Chat", reflect: "Learn from this session" },
+        conversations: [{ id: "a", title: "Today's talk", created: now, updated: now, mode: "chat", turns: 2 },
+                        { id: "b", title: "Looking back", created: now - 3 * 86400, updated: now - 3 * 86400, mode: "reflect", turns: 1 },
+                        { id: "c", title: "Long ago", created: 1, updated: 1, mode: "chat", turns: 4 }] }),
+    });
+    render(<AssistantPanel />);
+    const earlier = await screen.findByLabelText("Conversations");
+    expect(Array.from(earlier.querySelectorAll("optgroup")).map((g) => g.getAttribute("label"))).toEqual(["Today", "This week", "Older"]);
+    expect(screen.getByRole("option", { name: /\[Learn from this session\] Looking back \(1\)/ })).toBeTruthy();
+    expect(screen.getByRole("option", { name: /Today's talk \(2\)/ }).textContent).not.toContain("[");  // the usual mode isn't marked
+    expect((earlier as HTMLSelectElement).options[0].textContent).toContain("New conversation");
+    expect(server.unknown).toEqual([]);
+  });
+
+  it("sends only what the settings let it carry, and shows only that under What it's told", async () => {
+    const server = fakeServer({
+      "GET /api/assistant": () => ({ ...overview(), settings: true, told: { context: false, news: true, actions: false } }),
+      "PUT /api/assistant/settings": () => ({}),
+      "POST /api/assistant/conversations": () => ({ id: "c1" }),
+      "POST /api/assistant/conversations/{cid}/send": () => ({ state: "started", queue: [] }),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c1", title: "t", mode: "chat", busy: false, queue: [], turns: [] }),
+    });
+    const act = [{ name: "redraw", description: "Draw a shot again.", fields: { shot: "number" }, describe: () => "Redraw", run: vi.fn() }];
+    render(<AssistantPanel context={() => "SECRET PAGE"} actions={act} />);
+    await userEvent.type(await screen.findByPlaceholderText(/./), "hello");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(server.calls("POST /api/assistant/conversations/{cid}/send").length).toBe(1));
+    const sent = server.calls("POST /api/assistant/conversations/{cid}/send")[0].body;
+    expect(sent.context).not.toContain("SECRET PAGE");
+    expect(sent.context).not.toContain("redraw");
+    await openTab("What’s sent");
+    expect(screen.queryByText("SECRET PAGE")).toBeNull();
+    expect((screen.getByLabelText(/What changed since its last answer/) as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText(/What you’re looking at/) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText(/What it may suggest doing/) as HTMLInputElement).checked).toBe(false);
+    await userEvent.click(screen.getByLabelText(/What you’re looking at/));  // switching one back on saves at once
+    expect(server.calls("PUT /api/assistant/settings")[0].body).toEqual({ told: { context: true } });
+  });
+
+  it("keeps the header to the conversation and puts the rest behind one ⚙ with tabs", async () => {
+    const server = fakeServer({
+      "GET /api/assistant": () => ({ ...overview(), settings: true, guidance: true, team: true }),
+      "GET /api/assistant/settings": () => ({ categories: {}, uses: {}, interactive: {}, unattended: {}, models: {}, suggest_models: true, auto_continue: true,
+        ask_first: true, max_per_run: 5, budget_per_task: 3, told: { context: true, news: true, actions: true }, offered: [] }),
+      "GET /api/assistant/team": () => ({ agents: [], skills: [], nodes: [], edges: [], findings: [], connections: [], can_connect: false }),
+      "GET /api/assistant/guidance": () => ({ helpers: true, files: [{ kind: "rules", name: "CLAUDE", file: "CLAUDE.md", text: "Be kind." }], documents: [] }),
+    });
+    render(<AssistantPanel />);
+    await screen.findByRole("button", { name: "Settings" });
+    for (const gone of ["Guidance", "Team", "What it’s told"]) expect(screen.queryByRole("button", { name: gone })).toBeNull();  // not in the way
+    await userEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect((await screen.findAllByRole("tab")).map((t) => t.textContent)).toEqual(["Chef", "Team", "Guidance", "What’s sent"]);
+    expect(await screen.findByText("In conversations")).toBeTruthy();  // the assistant's own tab first
+    await userEvent.click(screen.getByRole("tab", { name: "Guidance" }));
+    expect(await screen.findByRole("button", { name: "CLAUDE" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("tab", { name: "Team" }));
+    expect(await screen.findByText(/No helpers or skills yet/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Close settings" }));
+    expect(screen.queryByRole("tab")).toBeNull();
+    expect(server.unknown).toEqual([]);
+  });
+
+  it("shows only what the creator left open, in the look the creator chose", async () => {
+    fakeServer({
+      "GET /api/assistant": () => ({ ...overview(), settings: true, guidance: true, team: true, models: [{ id: "ollama:q", label: "q", provider: "ollama", sends_to: "" }],
+        can: { settings: true, model: false, told: false, team: false, rules: false, conversations: false },
+        look: { theme: "dark", accent: "#336699", icon: "🍳" },
+        conversations: [{ id: "a", title: "x", created: 1, updated: 1, mode: "chat", turns: 1 }] }),
+      "GET /api/assistant/settings": () => ({ categories: {}, uses: {}, interactive: {}, unattended: {}, models: {}, suggest_models: true, auto_continue: true,
+        ask_first: true, max_per_run: 5, budget_per_task: 3, told: { context: true, news: true, actions: true }, offered: [] }),
+    });
+    render(<AssistantPanel />);
+    const gear = await screen.findByRole("button", { name: "Settings" });
+    expect(screen.queryByLabelText("Model")).toBeNull();                       // fixed: no control
+    expect(screen.queryByLabelText("Conversations")).toBeNull();
+    expect(screen.getByText(/🍳 Chef/)).toBeTruthy();
+    const panel = screen.getByLabelText("Chef");
+    expect(panel.className).toContain("ai-dark");
+    expect(panel.getAttribute("style")).toContain("--ai-accent: #336699");
+    await userEvent.click(gear);
+    expect((await screen.findAllByRole("tab")).map((t) => t.textContent)).toEqual(["Chef", "What’s sent"]);  // no Team, no Guidance
+  });
+
+  it("shows a part of what is sent as fixed when the app's creator fixed it", async () => {
+    fakeServer({
+      "GET /api/assistant": () => ({ ...overview(), settings: true, told: { context: true, news: false, actions: true }, told_open: { context: false, news: false, actions: true } }),
+    });
+    render(<AssistantPanel context={() => "Chapter nine."} />);
+    await openTab("What’s sent");
+    const box = (label: RegExp) => screen.getByLabelText(label) as HTMLInputElement;
+    expect(box(/What you’re looking at/).disabled).toBe(true);
+    expect(box(/What changed since its last answer/).disabled).toBe(true);
+    expect(box(/What it may suggest doing/).disabled).toBe(false);
+    expect(screen.getAllByText(/fixed by the app/).length).toBe(2);
   });
 
   it("shows the assistant's question as a card; one click answers, several choices wait for Send", async () => {
@@ -287,5 +443,78 @@ describe("AssistantPanel", () => {
     await userEvent.click(screen.getByRole("button", { name: "Send my answers" }));
     await waitFor(() => expect(server.calls("POST /api/assistant/conversations/{cid}/send").length).toBe(2));
     expect(server.calls("POST /api/assistant/conversations/{cid}/send")[1].body.text).toBe("My answers:\n- Which parts? Intro; Ending");
+  });
+
+  it("lets the app send a command from outside, and put its own buttons under a reply, and tells it when it finishes", async () => {
+    const server = fakeServer({
+      "GET /api/assistant": () => overview(),
+      "POST /api/assistant/conversations": () => ({ id: "c9" }),
+      "POST /api/assistant/conversations/{cid}/send": () => ({ state: "started", queue: [] }),
+      "GET /api/assistant/conversations/{cid}/stream": () => new Promise((done) => setTimeout(() => done(sse({ type: "start", turn: 0 }, { type: "text", text: "Here." }, { type: "done" })), 50)),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c9", title: "", mode: "reflect", busy: false, queue: [],
+        turns: [{ time: 1, text: "Look back", cost: 0, events: [{ type: "text", text: "Here." }] }] }),
+    });
+    const status = vi.fn();
+    const afterReply = vi.fn((box: HTMLElement) => { box.textContent = "Mark done"; });
+    render(<AssistantPanel command={{ id: 1, text: "Look back", mode: "reflect", fresh: true }} onStatus={status} afterReply={afterReply} />);
+    expect(await screen.findByText("Here.")).toBeTruthy();
+    await waitFor(() => expect(afterReply).toHaveBeenCalledWith(expect.anything(), "c9"));
+    expect(server.calls("POST /api/assistant/conversations")[0]).toMatchObject({ body: { mode: "reflect" } });
+    expect(server.calls("POST /api/assistant/conversations/{cid}/send")[0]).toMatchObject({ body: { text: "Look back", mode: "reflect" } });
+    await waitFor(() => expect(status.mock.calls.map((c) => JSON.stringify(c[0])).join(" ")).toContain("\"done\":true"));
+  });
+
+  it("offers dictation only where the browser can, and tells the app so it can pause its reading", async () => {
+    fakeServer({ "GET /api/assistant": () => overview() });
+    render(<AssistantPanel />);
+    await screen.findByLabelText("Message to Chef");
+    expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull();
+    cleanup();
+    const rec = { start: vi.fn(), stop: vi.fn() } as Record<string, unknown>;
+    (window as unknown as Record<string, unknown>).SpeechRecognition = function () { return rec; };
+    const onDictate = vi.fn();
+    render(<AssistantPanel onDictate={onDictate} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Dictate" }));
+    expect(onDictate).toHaveBeenCalled();
+    expect(rec.start).toHaveBeenCalled();
+    (rec.onresult as (e: unknown) => void)({ resultIndex: 0, results: [Object.assign([{ transcript: "hello there" }], { isFinal: true })] });
+    expect((await screen.findByLabelText("Message to Chef") as HTMLTextAreaElement).value).toContain("hello there");
+    delete (window as unknown as Record<string, unknown>).SpeechRecognition;
+  });
+
+  it("gives the app two places to fill: the end of the header and just under it", async () => {
+    fakeServer({ "GET /api/assistant": () => overview() });
+    let got: { headerEnd: HTMLElement; belowHeader: HTMLElement } | undefined;
+    render(<AssistantPanel slots={(s) => { got = s; s.belowHeader.textContent = "Responding to: chapter 1"; }} />);
+    await screen.findByLabelText("Message to Chef");
+    expect(got?.headerEnd.closest("header")).toBeTruthy();
+    expect(got?.belowHeader.previousElementSibling?.tagName).toBe("HEADER");
+    expect(screen.getByText("Responding to: chapter 1")).toBeTruthy();
+  });
+
+  it("offers learning only where the guidance may be changed, and tells the app", async () => {
+    const closed = { ...overview(), guidance: true, can: { settings: true, model: true, told: true, team: true, rules: false, conversations: true } };
+    fakeServer({ "GET /api/assistant": () => closed });
+    const learning = vi.fn();
+    render(<AssistantPanel onLearning={learning} />);
+    await screen.findByLabelText("Message to Chef");
+    await waitFor(() => expect(learning).toHaveBeenCalledWith(false));
+    cleanup();
+    fakeServer({ "GET /api/assistant": () => ({ ...closed, can: { ...closed.can, rules: true } }) });
+    const open = vi.fn();
+    render(<AssistantPanel onLearning={open} />);
+    await waitFor(() => expect(open).toHaveBeenCalledWith(true));
+  });
+
+  it("fills the message box when the app asks, for the person to edit and send", async () => {
+    fakeServer({ "GET /api/assistant": () => overview() });
+    const { rerender } = render(<AssistantPanel />);
+    const box = (await screen.findByLabelText("Message to Chef")) as HTMLTextAreaElement;
+    expect(box.value).toBe("");
+    rerender(<AssistantPanel prefill={{ id: 1, text: "Which thinkers would help?" }} />);
+    await waitFor(() => expect(box.value).toBe("Which thinkers would help?"));
+    await userEvent.clear(box);
+    rerender(<AssistantPanel prefill={{ id: 1, text: "Which thinkers would help?" }} />);
+    expect(box.value).toBe("");  // the same request isn't applied twice
   });
 });

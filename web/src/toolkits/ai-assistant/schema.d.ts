@@ -108,6 +108,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assistant/helpers/{name}/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change Connection
+         * @description Give a helper one of the context's connections, or take it away.
+         */
+        put: operations["change_connection_api_assistant_helpers__name__connections_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assistant/guidance": {
         parameters: {
             query?: never;
@@ -145,6 +165,26 @@ export interface paths {
          * @description The person's own change to one of the documents the app named.
          */
         put: operations["write_document_api_assistant_documents_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/documents/{name}/piece": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Write Piece
+         * @description The person changes, adds or removes one rule or paragraph of a document (never raw Markdown).
+         */
+        put: operations["write_piece_api_assistant_documents__name__piece_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -477,6 +517,13 @@ export interface components {
              * @description dollars at API rates one task may use when working alone
              */
             budget_per_task: number;
+            /**
+             * Told
+             * @description what each message carries: context (what they're looking at), news (what changed since), actions (what it may suggest)
+             */
+            told: {
+                [key: string]: boolean;
+            };
             /** Offered */
             offered: components["schemas"]["Model"][];
         };
@@ -504,6 +551,76 @@ export interface components {
             max_per_run?: number | null;
             /** Budget Per Task */
             budget_per_task?: number | null;
+            /** Told */
+            told?: {
+                [key: string]: boolean;
+            } | null;
+        };
+        /** Can */
+        Can: {
+            /**
+             * Settings
+             * @default true
+             */
+            settings: boolean;
+            /**
+             * Model
+             * @default true
+             */
+            model: boolean;
+            /**
+             * Told
+             * @default true
+             */
+            told: boolean;
+            /**
+             * Team
+             * @default true
+             */
+            team: boolean;
+            /**
+             * Rules
+             * @default true
+             */
+            rules: boolean;
+            /**
+             * Conversations
+             * @default true
+             */
+            conversations: boolean;
+            /**
+             * Connections
+             * @default false
+             */
+            connections: boolean;
+        };
+        /** Connection */
+        Connection: {
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @description stdio, http or sse; or 'not set up' for a name a helper uses that the context doesn't set up
+             * @default
+             */
+            kind: string;
+            /**
+             * Configured
+             * @default true
+             */
+            configured: boolean;
+            /** Used By */
+            used_by: string[];
+        };
+        /** ConnectionChange */
+        ConnectionChange: {
+            /** Server */
+            server: string;
+            /**
+             * Give
+             * @description True to give the helper this connection, False to take it away
+             */
+            give: boolean;
         };
         /** ConversationSummary */
         ConversationSummary: {
@@ -584,6 +701,11 @@ export interface components {
             text: string;
             /** Exists */
             exists: boolean;
+            /**
+             * Pieces
+             * @description the rules and paragraphs, when the app has the person change them one at a time
+             */
+            pieces: components["schemas"]["Piece"][] | null;
         };
         /** DocumentChange */
         DocumentChange: {
@@ -728,6 +850,27 @@ export interface components {
             /** Utilization */
             utilization: number | null;
         };
+        /** Look */
+        Look: {
+            /**
+             * Theme
+             * @description follow (the app's own colours), light or dark
+             * @default follow
+             */
+            theme: string;
+            /**
+             * Accent
+             * @description a CSS colour for the main button and the active tab; empty means the app's own
+             * @default
+             */
+            accent: string;
+            /**
+             * Icon
+             * @description an emoji or a few letters shown by the name; empty means none
+             * @default
+             */
+            icon: string;
+        };
         /** Member */
         Member: {
             /** Name */
@@ -746,6 +889,27 @@ export interface components {
             tools: string[];
             /** Skills */
             skills: string[];
+            /**
+             * Mcp
+             * @description the outside connections (MCP servers) a helper has
+             */
+            mcp: string[];
+            /**
+             * Extra
+             * @description header fields of a helper nothing reads
+             */
+            extra: string[];
+            /**
+             * Consulted
+             * @description how many times it was asked, in the saved conversations
+             * @default 0
+             */
+            consulted: number;
+            /**
+             * Last
+             * @description when it was last asked
+             */
+            last: number | null;
         };
         /** Message */
         Message: {
@@ -863,6 +1027,24 @@ export interface components {
              */
             settings: boolean;
             /**
+             * Told
+             * @description what each message carries now: the creator's rule for a part, else the person's own choice (settings)
+             */
+            told: {
+                [key: string]: boolean;
+            };
+            /** @description what the people using the app may change (the creator decides) */
+            can: components["schemas"]["Can"];
+            /** @description how the creator wants it to look */
+            look: components["schemas"]["Look"];
+            /**
+             * Told Open
+             * @description which of those the person may change (the creator can fix a part on or off)
+             */
+            told_open: {
+                [key: string]: boolean;
+            };
+            /**
              * Suggest Models
              * @description the assistant may suggest a different model (shown as Switch / Stay)
              * @default false
@@ -877,6 +1059,45 @@ export interface components {
             allowance: components["schemas"]["Meter"] | null;
             /** Conversations */
             conversations: components["schemas"]["ConversationSummary"][];
+        };
+        /** Piece */
+        Piece: {
+            /**
+             * Kind
+             * @description heading, item (a rule), para (a paragraph) or fixed (kept exactly as it is)
+             */
+            kind: string;
+            /** Text */
+            text: string;
+            /** Level */
+            level: number | null;
+            /** Marker */
+            marker: string | null;
+        };
+        /** PieceChange */
+        PieceChange: {
+            /**
+             * Op
+             * @enum {string}
+             */
+            op: "change" | "remove" | "add";
+            /**
+             * Index
+             * @description which piece (for add: the one it goes after; -1 for the top)
+             */
+            index: number;
+            /**
+             * Old
+             * @description the piece's text as the person saw it, so a change made meanwhile isn't overwritten
+             */
+            old?: string | null;
+            /**
+             * New
+             * @default
+             */
+            new: string;
+            /** Kind */
+            kind?: ("item" | "para") | null;
         };
         /** QueueChange */
         QueueChange: {
@@ -973,6 +1194,17 @@ export interface components {
             edges: string[][];
             /** Findings */
             findings: components["schemas"]["Finding"][];
+            /**
+             * Connections
+             * @description the context's outside connections, with the helpers that have each
+             */
+            connections: components["schemas"]["Connection"][];
+            /**
+             * Can Connect
+             * @description the person may give a helper a connection or take it away
+             * @default false
+             */
+            can_connect: boolean;
         };
         /** Told */
         Told: {
@@ -1189,6 +1421,41 @@ export interface operations {
             };
         };
     };
+    change_connection_api_assistant_helpers__name__connections_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Team"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     read_guidance_api_assistant_guidance_get: {
         parameters: {
             query?: never;
@@ -1252,6 +1519,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["DocumentChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuidanceFiles"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    write_piece_api_assistant_documents__name__piece_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PieceChange"];
             };
         };
         responses: {

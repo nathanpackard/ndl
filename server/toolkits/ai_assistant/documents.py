@@ -8,6 +8,8 @@ where, and reads them when a job calls for it. What is in them stays the app's. 
 
 from pathlib import Path
 
+from . import pieces
+
 LIMIT = 100_000  # characters kept in one
 
 
@@ -28,14 +30,16 @@ def _file(root, rel):
     return path
 
 
-def listing(root, documents):
-    """[{"name", "label", "file", "text", "exists"}] for each document the app named (missing ones are empty)."""
+def listing(root, documents, by_piece=False):
+    """[{"name", "label", "file", "text", "exists"}] for each document the app named (missing ones are empty). `by_piece`: each
+    also has its "pieces" (pieces.public): the rules and paragraphs a person changes one at a time."""
     out = []
     for name, (label, rel) in normalized(documents).items():
         try:
             path = _file(root, rel)
             text = path.read_text(encoding="utf-8", errors="replace")[:LIMIT] if path.is_file() else ""
-            out.append({"name": name, "label": label, "file": rel, "text": text, "exists": path.is_file()})
+            out.append({"name": name, "label": label, "file": rel, "text": text, "exists": path.is_file(),
+                        "pieces": pieces.public(text) if by_piece else None})
         except (ValueError, OSError):
             continue
     return out
@@ -50,6 +54,23 @@ def save(root, documents, name, text):
     path = _file(root, docs[name][1])
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text.rstrip() + "\n" if text.strip() else "", encoding="utf-8")
+
+
+def change_piece(root, documents, name, op, index, old=None, new="", kind=None):
+    """One change to one rule or paragraph of a document (pieces.py): the app writes the Markdown, so what a person types
+    can't break a heading, a list or a file's header. ValueError carries what to tell the person."""
+    docs = normalized(documents)
+    if name not in docs:
+        raise ValueError(f"There's no document called {name}.")
+    path = _file(root, docs[name][1])
+    before = path.read_text(encoding="utf-8", errors="replace") if path.is_file() else ""
+    after, error = pieces.change(before, op, index, old, new, kind)
+    if error:
+        raise ValueError(error)
+    if len(after) > LIMIT:
+        raise ValueError(f"That's longer than the {LIMIT:,} characters kept in a document.")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(after, encoding="utf-8")
 
 
 def told(root, documents):

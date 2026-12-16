@@ -17,6 +17,7 @@ from typing import Callable
 
 INTERACTIVE = ("do", "ask")
 UNATTENDED = ("do", "ask", "never")
+TOLD = ("context", "news", "actions")  # what the person can switch off in what each message carries (the rest is the assistant's own)
 LIMITS = {"max_per_run": (1, 50, int), "budget_per_task": (0.25, 50.0, float)}
 
 
@@ -32,6 +33,7 @@ class Settings:
             "models": {},   # use -> a model id; unset means the app's own preference
             "suggest_models": bool(suggest_models), "auto_continue": bool(auto_continue), "ask_first": bool(ask_first),
             "max_per_run": int(max_per_run), "budget_per_task": float(budget_per_task),
+            "told": {k: True for k in TOLD},
         }
 
     def load(self):
@@ -53,6 +55,7 @@ class Settings:
         for k, (low, high, kind) in LIMITS.items():
             if isinstance(saved.get(k), (int, float)) and not isinstance(saved.get(k), bool):
                 out[k] = max(low, min(high, kind(saved[k])))
+        out["told"].update({k: v for k, v in (saved.get("told") or {}).items() if k in TOLD and isinstance(v, bool)})
         return out
 
     def save(self, new, known_models=None):
@@ -74,10 +77,20 @@ class Settings:
         for k, (low, high, kind) in LIMITS.items():
             if k in (new or {}):
                 s[k] = max(low, min(high, kind(new[k])))
+        s["told"].update({k: bool(v) for k, v in ((new or {}).get("told") or {}).items() if k in TOLD})
         f = Path(self.file())
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps(s, indent=1) + "\n", encoding="utf-8")
         return s
+
+    def explicit_told(self):
+        """The parts of what a message carries that the person has set themselves (the rest is the creator's or the default)."""
+        try:
+            saved = json.loads(Path(self.file()).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return {}
+        told = saved.get("told") if isinstance(saved, dict) else None
+        return {k: v for k, v in (told or {}).items() if k in TOLD and isinstance(v, bool)} if isinstance(told, dict) else {}
 
     # what the assistant asks while it works
     def setting(self, category, mode, unattended=False):

@@ -3,7 +3,8 @@
 .ai-panel { --ai-fg: var(--fg, var(--ink, #22201c)); --ai-muted: var(--muted, #6d675d); --ai-line: var(--line, #ddd6c8);
   --ai-accent: var(--accent, #8a5a2b); --ai-card: var(--card, var(--surface, rgba(127, 127, 127, 0.06)));
   color: var(--ai-fg); font: 15px/1.5 system-ui, sans-serif; display: flex; flex-direction: column; gap: 8px; height: 100%; min-height: 0; }
-.ai-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ai-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
+.ai-head select { flex: 1 1 8em; min-width: 0; }
 .ai-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .ai-muted { color: var(--ai-muted); }
 .ai-banner { margin: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--ai-line); background: var(--ai-card); }
@@ -77,10 +78,52 @@
 .ai-graph { margin: 4px 0; max-height: 220px; }
 .ai-graph line { stroke: var(--ai-muted, #888); stroke-width: 1; }
 .ai-graph line.ai-broken { stroke: #c0392b; stroke-dasharray: 4 3; }
-.ai-graph rect { fill: var(--ai-bg, #fff); stroke: var(--ai-line, #ccc); }
-.ai-graph text { font-size: 11px; fill: currentColor; }
+.ai-graph rect { fill: var(--ai-card-solid, var(--surface, var(--card, var(--bg, Canvas)))); stroke: var(--ai-line, #ccc); }
+.ai-graph text { font-size: 11px; fill: var(--ai-fg, currentColor); }
 .ai-node-assistant rect { fill: var(--ai-line, #eee); }
+.ai-node-assistant text { font-weight: 600; }
 .ai-node-missing rect { stroke: #c0392b; stroke-dasharray: 3 2; }
 .ai-team fieldset { border: 1px solid var(--ai-line, #ddd); margin: 6px 0; }
 .ai-team fieldset label { display: inline-block; margin-right: 10px; }
 .ai-team textarea { width: 100%; box-sizing: border-box; }
+
+.ai-head .ai-row { flex-wrap: wrap; flex: 1 1 auto; min-width: 0; }
+.ai-head { flex-wrap: nowrap; }
+.ai-head .ai-earlier { flex: 1 1 0; min-width: 0; }
+.ai-head .ai-model { flex: 1 1 0; min-width: 0; }
+.ai-new { background: var(--ai-accent, #7a4a1e); color: #fff; border: 0; border-radius: 6px; padding: 3px 10px; cursor: pointer; font: inherit; }
+.ai-new:hover { filter: brightness(1.1); }
+
+/* the settings screen takes the place of the conversation (the header stays) */
+.ai-panel[data-view="settings"] > :not(header):not(.ai-settingsscreen) { display: none; }
+.ai-pane.ai-settingsscreen { max-height: none; overflow: auto; min-height: 0; flex: 1 1 auto; }
+.ai-tabs { display: flex; flex-wrap: wrap; gap: 2px 4px; border-bottom: 1px solid var(--ai-line); margin-bottom: 8px; align-items: end; }
+.ai-tabs .ai-tab { background: none; border: 0; border-radius: 0; box-shadow: none; border-bottom: 2px solid transparent; padding: 4px 6px; cursor: pointer; font: inherit; font-size: 0.92em; color: var(--ai-muted); }
+.ai-tabs .ai-tab[aria-selected="true"] { color: var(--ai-fg); border-bottom-color: var(--ai-accent); font-weight: 600; }
+.ai-close { margin-left: auto; }
+.ai-name input { margin-left: 6px; font: inherit; }
+.ai-gear { font-size: 1.1em; }
+.ai-settingsscreen .ai-pane, .ai-settingsscreen .ai-banner { max-height: none; overflow: visible; border: 0; padding: 0; background: none; }
+/* the creator's choice of theme: light or dark whatever the app is (otherwise the app's own colours) */
+.ai-panel.ai-light { --ai-fg: #22201c; --ai-muted: #6d675d; --ai-line: #ddd6c8; --ai-card: rgba(127,127,127,.06); --ai-card-solid: #fff; background: #fff; color-scheme: light; }
+.ai-panel.ai-dark { --ai-fg: #ece8e1; --ai-muted: #a69f93; --ai-line: #45413a; --ai-card: rgba(255,255,255,.06); --ai-card-solid: #26231f; background: #1c1a17; color-scheme: dark; }
+
+.ai-after { display: flex; flex-wrap: wrap; gap: 6px; }
+.ai-header-end { display: contents; }
+.ai-below-header:empty { display: none; }
+.ai-send-col { display: flex; flex-direction: column; gap: 6px; align-self: flex-end; }
+.ai-send-col button { min-width: 5.5em; padding: 6px 12px; }
+.ai-mic { background: var(--ai-card, transparent); border: 1px solid var(--ai-line, #ccc); border-radius: 6px; color: var(--ai-fg); cursor: pointer; font: inherit; }
+.ai-mic-on { background: var(--ai-accent, #c00); color: #fff; border-color: transparent; }
+.ai-head select { font-size: .85em; padding-left: 4px; padding-right: 2px; }
+
+/* a document as rules and paragraphs changed one at a time */
+.ai-piece { display: flex; gap: 6px; align-items: flex-start; padding: 3px 0; }
+.ai-piece-text { flex: 1; white-space: pre-wrap; }
+.ai-piece-tools { display: flex; gap: 2px; opacity: .55; }
+.ai-piece:hover .ai-piece-tools, .ai-piece:focus-within .ai-piece-tools { opacity: 1; }
+.ai-piece-tools button { padding: 0 5px; }
+.ai-piece-fixed pre { margin: 0; flex: 1; opacity: .7; white-space: pre-wrap; }
+.ai-piece-heading { display: flex; gap: 8px; align-items: baseline; margin-top: 6px; }
+.ai-piece-edit { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 6px; }
+.ai-spacer { flex: 1; }

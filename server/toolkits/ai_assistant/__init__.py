@@ -38,7 +38,7 @@ from .settings import Settings
 from .policy import EDIT_TOOLS, READ_TOOLS, Allow, Ask, Deny, FilesPolicy, Hold, diff_html_to_text, edit_preview, word_diff_html
 from .shell import command_refusal
 
-VERSION = "2.13.0"
+VERSION = "2.22.1"
 HERE = ("127.0.0.1", "localhost", "::1")
 CONTEXT_HEADER = "x-assistant-context"
 
@@ -74,6 +74,17 @@ class Member(Reply):
     file: str = ""
     tools: list[str] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
+    mcp: list[str] = Field(default_factory=list, description="the outside connections (MCP servers) a helper has")
+    extra: list[str] = Field(default_factory=list, description="header fields of a helper nothing reads")
+    consulted: int = Field(0, description="how many times it was asked, in the saved conversations")
+    last: Optional[float] = Field(None, description="when it was last asked")
+
+
+class Connection(Reply):
+    name: str
+    kind: str = Field("", description="stdio, http or sse; or 'not set up' for a name a helper uses that the context doesn't set up")
+    configured: bool = True
+    used_by: list[str] = Field(default_factory=list)
 
 
 class Finding(Reply):
@@ -91,12 +102,28 @@ class Guidance(Reply):
     text: str
 
 
+class Piece(Reply):
+    kind: str = Field(description="heading, item (a rule), para (a paragraph) or fixed (kept exactly as it is)")
+    text: str
+    level: Optional[int] = None
+    marker: Optional[str] = None
+
+
 class Document(Reply):
     name: str
     label: str
     file: str
     text: str
     exists: bool
+    pieces: Optional[list[Piece]] = Field(None, description="the rules and paragraphs, when the app has the person change them one at a time")
+
+
+class PieceChange(BaseModel):
+    op: Literal["change", "remove", "add"]
+    index: int = Field(description="which piece (for add: the one it goes after; -1 for the top)")
+    old: Optional[str] = Field(None, description="the piece's text as the person saw it, so a change made meanwhile isn't overwritten")
+    new: str = ""
+    kind: Optional[Literal["item", "para"]] = None
 
 
 class DocumentChange(BaseModel):
@@ -149,12 +176,19 @@ class HelperChange(BaseModel):
     skills: list[str] = Field(default_factory=list)
 
 
+class ConnectionChange(BaseModel):
+    server: str
+    give: bool = Field(description="True to give the helper this connection, False to take it away")
+
+
 class Team(Reply):
     agents: list[Member]
     skills: list[Member]
     nodes: list[Node]
     edges: list[list[str]]
     findings: list[Finding]
+    connections: list[Connection] = Field(default_factory=list, description="the context's outside connections, with the helpers that have each")
+    can_connect: bool = Field(False, description="the person may give a helper a connection or take it away")
 
 
 class Meter(Reply):
@@ -174,6 +208,7 @@ class AiSettings(Reply):
     ask_first: bool = Field(description="working alone, ask its questions up front")
     max_per_run: int
     budget_per_task: float = Field(description="dollars at API rates one task may use when working alone")
+    told: dict[str, bool] = Field(default_factory=dict, description="what each message carries: context (what they're looking at), news (what changed since), actions (what it may suggest)")
     offered: list[Model]
 
 
@@ -186,10 +221,27 @@ class AiSettingsChange(BaseModel):
     ask_first: Optional[bool] = None
     max_per_run: Optional[int] = None
     budget_per_task: Optional[float] = None
+    told: Optional[dict[str, bool]] = None
 
 
 class Told(BaseModel):
     text: str = Field(max_length=500, description="something the assistant should know at its next message (the person's answer to its suggestion)")
+
+
+class Can(Reply):
+    settings: bool = True
+    model: bool = True
+    told: bool = True
+    team: bool = True
+    rules: bool = True
+    conversations: bool = True
+    connections: bool = False
+
+
+class Look(Reply):
+    theme: str = Field("follow", description="follow (the app's own colours), light or dark")
+    accent: str = Field("", description="a CSS colour for the main button and the active tab; empty means the app's own")
+    icon: str = Field("", description="an emoji or a few letters shown by the name; empty means none")
 
 
 class Overview(Reply):
@@ -202,6 +254,10 @@ class Overview(Reply):
     team: bool = Field(False, description="the app uses helpers and skills, and this context has some")
     limit: LimitView
     settings: bool = Field(False, description="the person can read and change the AI settings (⚙)")
+    told: dict[str, bool] = Field(default_factory=lambda: {"context": True, "news": True, "actions": True}, description="what each message carries now: the creator's rule for a part, else the person's own choice (settings)")
+    can: Can = Field(default_factory=Can, description="what the people using the app may change (the creator decides)")
+    look: Look = Field(default_factory=Look, description="how the creator wants it to look")
+    told_open: dict[str, bool] = Field(default_factory=lambda: {"context": True, "news": True, "actions": True}, description="which of those the person may change (the creator can fix a part on or off)")
     suggest_models: bool = Field(False, description="the assistant may suggest a different model (shown as Switch / Stay)")
     coding_url: Optional[str] = Field(None, description="where an app-change request can be handed on, when the app runs on Bugalug")
     allowance: Optional[Meter] = Field(None, description="the usage meter, when the app sets an allowance")
@@ -320,7 +376,7 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
         """Whether the assistant can run, its modes and models, its usage limit, and past conversations."""
         offered, crew = a.choices(), a.team()
         return Overview(guidance="guidance" in a.features, team=bool(crew["agents"] or crew["skills"]), available=bool(offered), name=a.name, modes=a.modes, models=offered, model=a.model(),
-                        limit=a.limit.view(), conversations=a.records.list(), suggest_models=a.suggests_models(), settings=bool(a.settings),
+                        limit=a.limit.view(), conversations=a.records.list(), suggest_models=a.suggests_models(), settings=bool(a.settings), told=a.told(), told_open=a.told_open(), can=Can(**{k: a.may(k) for k in Can.model_fields}), look=Look(**a.look()),
                         coding_url=os.environ.get("BUGALUG_CODING_URL") if a.app_requests else None,
                         allowance=a.allowance.view(a.allowance.who(None)) if a.allowance else None)
 
@@ -328,6 +384,7 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
         if not a.settings:
             raise HTTPException(404, "This app has no AI settings to change.")
         s, k = a.settings, a.settings.load()
+        k["told"] = a.told()
         return AiSettings(categories=s.categories, uses=s.uses, offered=a.choices(), **k)
 
     @r.get("/settings", response_model=AiSettings)
@@ -340,14 +397,26 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
         """Change some of them (what's left out stays). Takes effect from the assistant's next message."""
         if not a.settings:
             raise HTTPException(404, "This app has no AI settings to change.")
-        a.settings.save(change.model_dump(exclude_none=True), {m["id"] for m in a.choices()})
+        asked = change.model_dump(exclude_none=True)
+        if set(asked) - {"told"}:
+            fixed(a, "settings")
+        if "told" in asked:
+            fixed(a, "told")  # a part the creator fixed can't be changed from here
+            asked["told"] = {k: v for k, v in asked["told"].items() if a.told_open().get(k)}
+        a.settings.save(asked, {m["id"] for m in a.choices()})
         return settings_view(a)
 
     @r.get("/team", response_model=Team)
     def crew(a: Assistant = Depends(pick)) -> Team:
         """The helpers and skills defined in the context, how they connect, and what looks wrong with them."""
         found = a.team()
-        return Team(agents=found["agents"], skills=found["skills"], findings=team.health(found),
+        root = a.workdir()
+        seen = team.usage(a.records.load(r["id"]) or {} for r in a.records.list()) if found["agents"] else {}
+        for h in found["agents"]:
+            h["consulted"], h["last"] = (seen.get(h["name"]) or (0, None))
+        connections = team.connections(found, root) if "connections" in a.features else []
+        return Team(agents=found["agents"], skills=found["skills"], connections=connections, can_connect=a.may("connections"),
+                    findings=team.health(found, {c["name"] for c in connections if c["configured"]} if "connections" in a.features else None),
                     **team.graph(found, a.name))
 
     def must_team(a: Assistant) -> Assistant:
@@ -359,6 +428,7 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
     def check_skill(skill: SkillText, a: Assistant = Depends(pick)) -> SkillChecked:
         """Check a pasted SKILL.md and, unless `dry`, save it (a skill that exists is replaced only with `overwrite`)."""
         must_team(a)
+        fixed(a, "team")
         try:
             return SkillChecked(**team.import_skill(a.workdir(), skill.text, skill.overwrite, skill.dry))
         except ValueError as e:
@@ -368,8 +438,25 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
     def change_helper(name: str, change: HelperChange, a: Assistant = Depends(pick)) -> Team:
         """A helper's description, tools and skills, from a form (the rest of its file is left as it is)."""
         must_team(a)
+        fixed(a, "team")
         try:
             team.set_helper(a.workdir(), name, change.description, change.tools, change.skills)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return crew(a)
+
+    def fixed(a: Assistant, what: str) -> None:
+        if not a.may(what):
+            raise HTTPException(403, "This is fixed by the app's creator.")
+
+    @r.put("/helpers/{name}/connections", response_model=Team)
+    def change_connection(name: str, change: ConnectionChange, a: Assistant = Depends(pick)) -> Team:
+        """Give a helper one of the context's connections, or take it away."""
+        must_team(a)
+        fixed(a, "team")
+        fixed(a, "connections")
+        try:
+            team.set_connection(a.workdir(), name, change.server, change.give)
         except ValueError as e:
             raise HTTPException(400, str(e))
         return crew(a)
@@ -382,7 +469,7 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
     def listed(a: Assistant) -> GuidanceFiles:
         helpers = "team" in a.features
         return GuidanceFiles(files=[g for g in team.guidance(a.workdir()) if helpers or g["kind"] == "rules"], helpers=helpers,
-                             documents=documents.listing(a.workdir(), a.documents))
+                             documents=documents.listing(a.workdir(), a.documents, "pieces" in a.features))
 
     def keeping(act, a: Assistant) -> GuidanceFiles:
         try:
@@ -400,6 +487,7 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
     def write_guidance(change: GuidanceChange, a: Assistant = Depends(pick)) -> GuidanceFiles:
         """The person's own change to one of them."""
         shaped(a)
+        fixed(a, "rules" if change.kind == "rules" else "team")
         if change.kind != "rules" and "team" not in a.features:
             raise HTTPException(400, "This app's assistant doesn't use helpers or skills.")
         return keeping(lambda root: team.save(root, change.kind, change.name, change.text), a)
@@ -408,11 +496,22 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
     def write_document(change: DocumentChange, a: Assistant = Depends(pick)) -> GuidanceFiles:
         """The person's own change to one of the documents the app named."""
         shaped(a)
+        fixed(a, "rules")
         return keeping(lambda root: documents.save(root, a.documents, change.name, change.text), a)
+
+    @r.put("/documents/{name}/piece", response_model=GuidanceFiles)
+    def write_piece(name: str, change: PieceChange, a: Assistant = Depends(pick)) -> GuidanceFiles:
+        """The person changes, adds or removes one rule or paragraph of a document (never raw Markdown)."""
+        shaped(a)
+        fixed(a, "rules")
+        if "pieces" not in a.features:
+            raise HTTPException(404, "This app's documents are changed as a whole.")
+        return keeping(lambda root: documents.change_piece(root, a.documents, name, change.op, change.index, change.old, change.new, change.kind), a)
 
     @r.post("/learned", response_model=GuidanceFiles)
     def keep_lesson(lesson: Lesson, a: Assistant = Depends(pick)) -> GuidanceFiles:
         """Keep something from a conversation, as the person worded it, for next time."""
+        fixed(a, "rules")
         return keeping(lambda root: team.learn(root, lesson.text), shaped(a))
 
     @r.post("/conversations", response_model=Created)
@@ -437,7 +536,7 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
         if not msg.text.strip():
             raise HTTPException(400, "Nothing to send.")
         c.context = msg.context
-        if msg.model:
+        if msg.model and a.may("model"):
             c.record["model"] = msg.model
         state = c.send(msg.text)
         return Sent(state=state, queue=c.record["queue"])

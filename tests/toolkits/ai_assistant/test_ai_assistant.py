@@ -409,6 +409,13 @@ class OtherModels(unittest.TestCase):
         self.assertIn("MARK-FOUND", json.dumps(model.asked[3][1]))
         self.assertEqual([e["text"] for e in turn["events"] if e["type"] == "text"], ["The editor says so."])
 
+    def test_the_choices_instruction_is_specific_enough_for_a_small_model(self):
+        model = FakeModel([said("ok")])
+        self.send(self.assistant(model), "hello")
+        system = model.asked[0][0]
+        for want in ("```choices", "under about eight words", "Don't number them", "(recommended)", "what would"):
+            self.assertIn(want, system)
+
     def test_what_an_app_leaves_out_is_not_offered(self):
         model = FakeModel([said("ok")])
         self.send(self.assistant(model, features=()), "hello")
@@ -496,6 +503,80 @@ class CreatorsAnswers(unittest.TestCase):
         self.assertNotIn("files", a.features)
         for tool in ("Read", "Edit", "Bash"):
             self.assertTrue(a.forbidden(tool), tool)
+
+    def test_the_name_choices_guidance_and_feedback_follow_the_answers(self):
+        self.assertEqual(self.assistant(name="Arthur").name, "Arthur")
+        self.assertEqual(self.assistant(name="Assistant").name, "Assistant")  # the unanswered default doesn't override the app
+        a = self.assistant()
+        a.default_name = "Chef"
+        self.assertEqual(a.name, "Chef")
+        a = self.assistant(choices=False, guidance=False, feedback=False)
+        self.assertNotIn("choices", a.features)
+        self.assertNotIn("guidance", a.features)
+        self.assertEqual(self.assistant(start="online").preferred[0], "claude:")
+
+    def test_what_the_people_using_the_app_may_change_is_the_creators_to_say(self):
+        folder = Path(tempfile.mkdtemp())
+        from server.toolkits.ai_assistant import Settings
+        (folder / "CLAUDE.md").write_text("Be kind.")
+        keep = ["their settings", "what each message carries"]  # not: the model, helpers and skills, rules and documents, conversations
+        with mock.patch.object(limits, "answers", return_value={"user_can": keep, "theme": "dark", "accent": "#336699", "icon": "🍳"}):
+            a = Assistant("t", workdir=lambda: folder, records=Records(lambda: folder), policy=FilesPolicy(root=lambda: folder), prompt=lambda c: "",
+                          settings=Settings(lambda: folder / "s.json", categories={"x": "X"}), features=("files", "team", "choices", "guidance"))
+        self.assertEqual({k for k in ("settings", "model", "told", "team", "rules", "conversations") if a.may(k)}, {"settings", "told"})
+        self.assertEqual(a.look(), {"theme": "dark", "accent": "#336699", "icon": "🍳"})
+        app = FastAPI()
+        app.include_router(router(a))
+        with TestClient(app) as http:
+            got = http.get("/api/assistant").json()
+            self.assertEqual((got["can"]["settings"], got["can"]["team"], got["can"]["rules"], got["can"]["conversations"]), (True, False, False, False))
+            self.assertEqual(got["look"], {"theme": "dark", "accent": "#336699", "icon": "🍳"})
+            self.assertEqual(http.put("/api/assistant/settings", json={"max_per_run": 7}).status_code, 200)    # open
+            self.assertEqual(http.put("/api/assistant/settings", json={"told": {"news": False}}).status_code, 200)
+            for call in (lambda: http.put("/api/assistant/guidance", json={"kind": "rules", "name": "x", "text": "y"}),
+                         lambda: http.put("/api/assistant/guidance", json={"kind": "agent", "name": "x", "text": "y"}),
+                         lambda: http.put("/api/assistant/documents", json={"name": "style", "text": "y"}),
+                         lambda: http.post("/api/assistant/learned", json={"text": "y"}),
+                         lambda: http.post("/api/assistant/skills/check", json={"text": "---", "dry": True, "overwrite": False}),
+                         lambda: http.put("/api/assistant/helpers/x", json={"description": "d", "tools": None, "skills": []})):
+                self.assertEqual(call().status_code, 403)
+            self.assertEqual((folder / "CLAUDE.md").read_text(), "Be kind.")
+        with mock.patch.object(limits, "answers", return_value={"user_can": ["their rules and documents"]}):
+            b = Assistant("t", workdir=lambda: folder, records=Records(lambda: folder), policy=FilesPolicy(root=lambda: folder), prompt=lambda c: "",
+                          settings=Settings(lambda: folder / "s2.json", categories={"x": "X"}))
+        other = FastAPI()
+        other.include_router(router(b))
+        with TestClient(other) as http:
+            self.assertEqual(http.put("/api/assistant/settings", json={"max_per_run": 7}).status_code, 403)    # fixed
+            self.assertEqual(b.told_open(), {"context": False, "news": False, "actions": False})
+
+    def test_the_creator_can_offer_only_some_models(self):
+        folder = Path(tempfile.mkdtemp())
+        every = [{"id": "ollama:qwen", "label": "q", "provider": "ollama", "sends_to": ""}, {"id": "claude:sonnet", "label": "s", "provider": "claude", "sends_to": "Anthropic"},
+                 {"id": "claude:opus", "label": "o", "provider": "claude", "sends_to": "Anthropic"}]
+        with mock.patch.object(limits, "answers", return_value={"models_offered": "ollama:, claude:sonnet"}), mock.patch("server.toolkits.ai_assistant.engine.models.choices", return_value=every):
+            a = Assistant("t", workdir=lambda: folder, records=Records(lambda: folder), policy=FilesPolicy(root=lambda: folder), prompt=lambda c: "")
+            self.assertEqual([m["id"] for m in a.choices()], ["ollama:qwen", "claude:sonnet"])
+
+    def test_a_part_of_what_is_sent_can_be_fixed_by_the_creator(self):
+        from server.toolkits.ai_assistant import Settings
+        folder = Path(tempfile.mkdtemp())
+        st = Settings(lambda: folder / "s.json", categories={"x": "X"})
+        with mock.patch.object(limits, "answers", return_value={"told_context": "always on", "told_news": "never", "told_actions": "user's choice, off"}):
+            a = Assistant("t", workdir=lambda: folder, records=Records(lambda: folder), policy=FilesPolicy(root=lambda: folder), prompt=lambda c: "",
+                          settings=st, news=lambda conv: ["You edited line 3."])
+        self.assertEqual(a.told(), {"context": True, "news": False, "actions": False})
+        self.assertEqual(a.told_open(), {"context": False, "news": False, "actions": True})
+        self.assertEqual(a.news(None), [])                       # never: nothing is added
+        st.save({"told": {"context": False, "actions": True}})  # the person tries all of them
+        self.assertEqual(a.told(), {"context": True, "news": False, "actions": True})  # only the open one took
+        app = FastAPI()
+        app.include_router(router(a))
+        with TestClient(app) as http:
+            got = http.get("/api/assistant").json()
+            self.assertEqual((got["told"], got["told_open"]["context"], got["told_open"]["actions"]), ({"context": True, "news": False, "actions": True}, False, True))
+            put = http.put("/api/assistant/settings", json={"told": {"news": True, "actions": False}}).json()
+            self.assertEqual(put["told"], {"context": True, "news": False, "actions": False})
 
 
 class SharedContexts(Base):
@@ -923,6 +1004,36 @@ class ReadOnlyQuestion(ExtensionPointsOtherModels):
         self.assertFalse((self.root / "x.md").exists())
 
 
+class ReadOnlyQuestionOnTheClaudeLogin(ExtensionPointsOtherModels):
+    """2.21.0: ask_readonly also works on the Claude login (the owner's own app), looking tools only."""
+
+    def test_it_asks_claude_with_only_the_looking_tools_and_notes_the_limit(self):
+        seen = {}
+
+        async def query(prompt, options):
+            seen["prompt"], seen["options"] = prompt, options
+            yield AssistantMessage(content=[TextBlock(text="A cold day.")], model="m", parent_tool_use_id=None)
+
+        a = Assistant("test-app", workdir=lambda: self.root, records=Records(lambda: self.root / ".state"),
+                      policy=FilesPolicy(root=lambda: self.root), prompt=lambda c: "", provider_factory=lambda name: None,
+                      usage_log=lambda: self.home / "usage.jsonl")
+        with mock.patch("server.toolkits.ai_assistant.engine.query", query):
+            answer = asyncio.run(a.ask_readonly("What is in it?", model="claude:sonnet"))
+        self.assertEqual(answer, "A cold day.")
+        self.assertEqual(seen["options"].tools, ["Read", "Glob", "Grep"])
+        self.assertEqual(seen["options"].model, "sonnet")
+        self.assertEqual(seen["options"].setting_sources, [])
+        self.assertEqual(a.records.list(), [])
+
+    def test_it_refuses_while_the_limit_is_reached(self):
+        a = Assistant("test-app", workdir=lambda: self.root, records=Records(lambda: self.root / ".state"),
+                      policy=FilesPolicy(root=lambda: self.root), prompt=lambda c: "", provider_factory=lambda name: None,
+                      usage_log=lambda: self.home / "usage.jsonl")
+        a.limit.set("limited", "Out of usage.")
+        with self.assertRaises(RuntimeError):
+            asyncio.run(a.ask_readonly("hi", model="claude:sonnet"))
+
+
 class SharedWays(GrownFromBugalug):
     """2.8.0: the way WritingBuddy's assistant works, for every app: a fixed-rules file, house rules, model
     suggestions, app-change requests, the person's answer told back."""
@@ -1023,6 +1134,64 @@ class AiSettings(GrownFromBugalug):
         plain = FastAPI()
         plain.include_router(router(self.make()))
         self.assertEqual(TestClient(plain).get("/api/assistant/settings").status_code, 404)
+
+
+class WhatEachMessageCarries(ExtensionPoints):
+    """2.15.0: the person can switch off what a message carries besides their words (context, news, actions)."""
+
+    def test_all_on_by_default_and_saved_with_the_settings(self):
+        from server.toolkits.ai_assistant import Settings
+        st = Settings(lambda: self.home / "s.json", categories={"small": "Small fixes"})
+        self.assertEqual(st.load()["told"], {"context": True, "news": True, "actions": True})
+        st.save({"told": {"news": False, "bogus": False}})
+        self.assertEqual(st.load()["told"], {"context": True, "news": False, "actions": True})
+        self.assertNotIn("bogus", json.loads((self.home / "s.json").read_text())["told"])
+
+    def test_the_news_stops_when_it_is_switched_off(self):
+        from server.toolkits.ai_assistant import Settings
+        st = Settings(lambda: self.home / "s.json", categories={"small": "Small fixes"})
+        a = self.make(settings=st, news=lambda conv: ["You edited line 3."])
+        self.assertEqual(a.news(None), ["You edited line 3."])
+        st.save({"told": {"news": False}})
+        self.assertEqual(a.news(None), [])
+
+    def test_the_api_shows_and_changes_it(self):
+        from server.toolkits.ai_assistant import Settings
+        app = FastAPI()
+        a = self.make(settings=Settings(lambda: self.home / "s.json", categories={"small": "Small fixes"}))
+        app.include_router(router(a))
+        with TestClient(app) as http:
+            self.assertEqual(http.get("/api/assistant").json()["told"], {"context": True, "news": True, "actions": True})
+            put = http.put("/api/assistant/settings", json={"told": {"context": False}}).json()
+            self.assertFalse(put["told"]["context"])
+            self.assertEqual(http.get("/api/assistant").json()["told"], {"context": False, "news": True, "actions": True})
+        plain = FastAPI()
+        plain.include_router(router(self.make()))
+        self.assertTrue(TestClient(plain).get("/api/assistant").json()["told"]["news"])  # no settings: everything is carried
+
+
+class TheAssistantsName(ExtensionPoints):
+    """2.16.0: an app can name the assistant from something of its own (a function), so a change shows without a restart."""
+
+    def test_a_name_can_come_from_a_function(self):
+        said = ["Ada"]
+        a = self.make()
+        a.default_name = lambda: said[0]  # (what Assistant(name=...) keeps)
+        self.assertEqual(a.name, "Ada")
+        app = FastAPI()
+        app.include_router(router(a))
+        with TestClient(app) as http:
+            self.assertEqual(http.get("/api/assistant").json()["name"], "Ada")
+            said[0] = "Grace"
+            self.assertEqual(http.get("/api/assistant").json()["name"], "Grace")
+        a.limit.set("limited", f"{a.limit.name} is out")
+        self.assertEqual(a.limit.view()["message"], "Grace is out")
+
+    def test_a_plain_name_and_no_name_still_work(self):
+        a = self.make()
+        self.assertEqual(a.name, "Chef")
+        a.default_name = lambda: ""
+        self.assertEqual(a.name, "Assistant")
 
 
 class FromWritingBuddy(GrownFromBugalug):
@@ -1270,3 +1439,131 @@ class TeamFromWritingBuddy(GrownFromBugalug):
         self.assertNotIn("ghost", json.dumps(r.json()["findings"]))
         self.assertEqual(c.put("/api/assistant/helpers/editor", json={"description": "x", "tools": ["Read"], "skills": []}).status_code, 400)
         self.assertTrue(c.post("/api/assistant/skills/check", json={"text": "---\nname: ok-skill\ndescription: d\n---\nhi", "dry": True}).json()["ok"])
+
+
+class DocumentsByPiece(DocumentsTheAppNames):
+    """2.22.0: a document changed one rule or paragraph at a time, when the app turns it on."""
+
+    def test_the_pieces_are_listed_and_changed_through_the_route_only_when_the_app_turned_it_on(self):
+        from server.toolkits.ai_assistant.engine import FEATURES
+        for features, ok in ((FEATURES, False), ((*FEATURES, "pieces"), True)):
+            a = self.make(documents=self.docs(), features=features)
+            root = a.workdir()
+            (root / "docs").mkdir(exist_ok=True)
+            (root / "docs/style-guide.md").write_text("# Rules\n\n- Short sentences.\n- Plain words.\n")
+            c = self.client(a)
+            docs = {d["name"]: d for d in c.get("/api/assistant/guidance").json()["documents"]}
+            self.assertEqual(docs["style"]["pieces"] is not None, ok)
+            got = c.put("/api/assistant/documents/style/piece", json={"op": "change", "index": 1, "old": "Short sentences.", "new": "# Brief."})
+            self.assertEqual(got.status_code == 200, ok, got.text)
+            if ok:
+                self.assertEqual((root / "docs/style-guide.md").read_text(), "# Rules\n\n- \\# Brief.\n- Plain words.\n")  # typed text can't become a heading
+                stale = c.put("/api/assistant/documents/style/piece", json={"op": "remove", "index": 1, "old": "Short sentences."})
+                self.assertEqual(stale.status_code, 400)
+                self.assertIn("changed while you were editing", stale.json()["detail"])
+                c.put("/api/assistant/documents/style/piece", json={"op": "add", "index": 2, "new": "Cut adverbs."})
+                self.assertTrue((root / "docs/style-guide.md").read_text().endswith("- Plain words.\n- Cut adverbs.\n"))
+
+    def test_the_creator_can_leave_it_fixed(self):
+        from server.toolkits.ai_assistant.engine import FEATURES
+        with mock.patch.object(limits, "answers", return_value={"user_can": ["their settings"]}):
+            a = self.make(documents=self.docs(), features=(*FEATURES, "pieces"))
+        self.assertEqual(self.client(a).put("/api/assistant/documents/style/piece", json={"op": "add", "index": -1, "new": "x"}).status_code, 403)
+
+
+class TeamConnections(TeamFromWritingBuddy):
+    """2.22.0: a helper's outside connections, how often each helper was asked, and the checks the old Agents pane had."""
+
+    def files(self, root):
+        self.team_files(root)
+        (root / ".claude/agents/scout.md").write_text(
+            "---\nname: scout\ndescription: Looks things up on the web for you\ntools: Read, WebSearch\nmcpServers:\n  - web\n---\nLook it up.\n")
+        (root / ".mcp.json").write_text(json.dumps({"mcpServers": {
+            "web": {"command": "npx", "args": ["secret-token-1234"]}, "docs": {"url": "https://example.test/mcp", "headers": {"X": "key"}}}}))
+
+    def test_a_helpers_connections_come_from_its_header_and_its_tools_and_the_context_lists_names_only(self):
+        a = self.make()
+        self.files(a.workdir())
+        from server.toolkits.ai_assistant import team
+        found = team.load(a.workdir())
+        by = {x["name"]: x for x in found["agents"]}
+        self.assertEqual((by["editor"]["mcp"], by["scout"]["mcp"]), (["x"], ["web"]))
+        listed = team.connections(found, a.workdir())
+        self.assertEqual([(c["name"], c["kind"], c["configured"], c["used_by"]) for c in listed],
+                         [("docs", "http", True, []), ("web", "stdio", True, ["scout"]), ("x", "not set up", False, ["editor"])])
+        self.assertNotIn("secret", json.dumps(listed))
+
+    def test_a_connection_is_given_and_taken_away_without_touching_the_rest_of_the_file(self):
+        a = self.make()
+        root = a.workdir()
+        self.files(root)
+        from server.toolkits.ai_assistant import team
+        team.set_connection(root, "scout", "docs", True)
+        text = (root / ".claude/agents/scout.md").read_text()
+        self.assertIn("tools: Read, WebSearch, mcp__docs__*", text)
+        self.assertIn("mcpServers:\n  - web\n  - docs", text)
+        self.assertTrue(text.endswith("Look it up.\n"))
+        team.set_connection(root, "scout", "docs", False)
+        self.assertEqual((root / ".claude/agents/scout.md").read_text().count("docs"), 0)
+        with self.assertRaises(ValueError) as why:  # a name the context doesn't set up
+            team.set_connection(root, "scout", "nowhere", True)
+        self.assertIn("isn't set up", str(why.exception))
+        (root / ".claude/agents/solo.md").write_text("---\nname: solo\ndescription: Only has a connection\ntools: mcp__web__*\nmcpServers:\n  - web\n---\nGo.\n")
+        with self.assertRaises(ValueError) as why:  # taking away its only tools would leave it able to use every tool
+            team.set_connection(root, "solo", "web", False)
+        self.assertIn("only tools", str(why.exception))
+
+    def test_a_helper_that_sets_up_its_own_connections_is_left_alone(self):
+        a = self.make()
+        root = a.workdir()
+        self.files(root)
+        (root / ".claude/agents/own.md").write_text("---\nname: own\ndescription: Brings its own server\nmcpServers:\n  mine:\n    command: x\n---\nGo.\n")
+        from server.toolkits.ai_assistant import team
+        self.assertEqual(team.load(root)["agents"][1]["mcp"] if False else [x for x in team.load(root)["agents"] if x["name"] == "own"][0]["mcp"], ["mine"])
+        with self.assertRaises(ValueError):
+            team.set_connection(root, "own", "web", True)
+
+    def test_how_often_each_helper_was_asked_comes_from_the_saved_conversations(self):
+        from server.toolkits.ai_assistant import team
+        records = [{"turns": [{"time": 5, "events": [{"type": "tool", "text": "asking editor: tidy part 1"}, {"type": "tool", "text": "Reading a.md"}]},
+                              {"time": 9, "events": [{"type": "tool", "text": "asking editor: again"}, {"type": "tool", "text": "asking scout: look"}]}]}]
+        self.assertEqual(team.usage(records), {"editor": (2, 9), "scout": (1, 9)})
+
+    def test_health_finds_what_the_old_agents_pane_did(self):
+        a = self.make()
+        root = a.workdir()
+        self.files(root)
+        (root / ".claude/agents/reader.md").write_text("---\nname: reader\ndescription: A read-only reader\ntools: Read, Edit\n---\nRead.\n")
+        (root / ".claude/agents/ghosty.md").write_text("---\nname: ghosty\ndescription: Uses a missing link\ntools: Read\nmcpServers:\n  - missing\n---\nGo.\n")
+        (root / ".claude/skills/other").mkdir()
+        (root / ".claude/skills/other/SKILL.md").write_text("---\nname: different\ndescription: Short\n---\nDo.\n")
+        from server.toolkits.ai_assistant import team
+        found = team.load(root)
+        said = " | ".join(f["subject"] + ": " + f["message"] for f in team.health(found, {"web", "docs"}))
+        (root / ".claude/agents/odd.md").write_text("---\nname: odd\ndescription: Has an invented field in its header\ntools: Read\ncan_call: b\n---\nx\n")
+        said = " | ".join(f["subject"] + ": " + f["message"] for f in team.health(team.load(root), {"web", "docs"}))
+        self.assertIn("agent:odd: Its header has a field nothing reads: can_call", said)
+        for want in ("agent:reader: It is described as read-only but can change things (Edit)", "agent:ghosty: It uses the connection “missing”",
+                     "skill:different: It is in the folder “other” but named “different”", "skill:different: No helper uses it",
+                     "skill:different: Its description is very short"):
+            self.assertIn(want, said)
+        self.assertNotIn("connection", " | ".join(f["message"] for f in team.health(found)))  # (nothing about connections unless they're known)
+
+    def test_the_route_gives_and_takes_away_only_where_the_app_and_the_creator_allow_it(self):
+        from server.toolkits.ai_assistant.engine import FEATURES
+        for features, chosen, ok in ((FEATURES, {}, False), ((*FEATURES, "connections"), {}, True),
+                                     ((*FEATURES, "connections"), {"connections": False}, False),
+                                     ((*FEATURES, "connections"), {"user_can": ["their settings"]}, False)):
+            a = self.make(features=features)
+            self.files(a.workdir())
+            with mock.patch.object(limits, "answers", return_value=chosen):
+                a = self.make(features=features)
+            c = self.client(a)
+            got = c.put("/api/assistant/helpers/scout/connections", json={"server": "docs", "give": True})
+            self.assertEqual(got.status_code == 200, ok, (features, chosen, got.text))
+            crew = c.get("/api/assistant/team").json()
+            self.assertEqual(crew["can_connect"], ok)
+            self.assertEqual(c.get("/api/assistant").json()["can"]["connections"], ok)
+            self.assertEqual(crew["connections"] != [], "connections" in a.features)
+            self.assertEqual("docs" in {m for x in crew["agents"] for m in x["mcp"]}, ok)
+            (a.workdir() / ".claude/agents/scout.md").unlink(missing_ok=True)

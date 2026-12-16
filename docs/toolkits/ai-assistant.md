@@ -135,3 +135,10 @@ edits a helper from a form. Checks that are about one app's content (a book's co
 The person picks: their Claude login (the owner only, when they've turned it on), Anthropic, Google or OpenAI
 keys from `~/.bugalug/secrets.json`, or Ollama. The panel says who receives what is said. Never give it the app's
 code, other contexts or secrets. It answers only a page on this computer; a hosted app needs another arrangement.
+
+## What the creator decides (not you, in the app's code)
+
+The options on Bugalug's Toolkits page (name, look, models, features, what a message carries, what the people using the app may
+change) are the creator's answers in `bugalug.json`; the toolkit reads them and only narrows what your code asked for. When a
+creator asks for one of these, change the answer (`kit.configure`), don't hard-code it. Never show a creator option in the
+app's own page. How and why: `docs/toolkit-configuration.md`.

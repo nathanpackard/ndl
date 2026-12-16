@@ -8,10 +8,14 @@ With a Claude login the Agent SDK reads these itself; for other models the engin
 Also: how they connect, and what looks wrong with them, with no AI call.
 """
 
+import json
 import re
 from pathlib import Path
 
 LIMIT = 30_000  # characters of one file given to a model
+# The header fields of a helper file that Claude Code itself reads; any other does nothing (Health says so).
+AGENT_FIELDS = {"name", "description", "tools", "disallowedTools", "model", "permissionMode", "mcpServers", "hooks", "maxTurns",
+                "autoCompactWindow", "skills", "initialPrompt", "memory", "effort", "background", "color", "isolation", "omitClaudeMd"}
 
 
 def _read(path, root):
@@ -52,14 +56,87 @@ def load(root):
         head, body = _header(_read(path, root))
         return {"name": head.get("name") or fallback, "description": head.get("description", ""),
                 "file": path.relative_to(root).as_posix(), "instructions": body,
-                "tools": _words(head.get("tools")), "skills": _words(head.get("skills"))}
+                "tools": _words(head.get("tools")), "skills": _words(head.get("skills")),
+                "extra": sorted(k for k in head if k not in AGENT_FIELDS) if path.parent.name == "agents" else []}
 
     agents = [one(f, f.stem) for f in sorted((root / ".claude/agents").glob("*.md"))]
+    for a in agents:  # the outside connections (MCP servers) it has: named under mcpServers, or by its mcp__<server>__ tools
+        text = _read(root / a["file"], root)
+        a["mcp"] = sorted({*mcp_named(text), *(m.group(1) for t in a["tools"] if (m := re.match(r"mcp__([\w.-]+?)__", t)))})
     skills = [one(f, f.parent.name) for f in sorted((root / ".claude/skills").glob("*/SKILL.md"))]
     names = [s["name"] for s in skills]
     for a in agents:  # a skill named in an agent's instructions counts as one it uses
         a["skills"] += [n for n in names if n not in a["skills"] and re.search(rf"(?<![\w-]){re.escape(n)}(?![\w-])", a["instructions"])]
     return {"agents": agents, "skills": skills}
+
+
+def _list_words(value):
+    """"a, b", "[a, b]" or a "- a - b" list as ["a", "b"]."""
+    return [t.strip(" []") for t in re.split(r",|(?:^|\s)-\s", value or "") if t.strip(" []")]
+
+
+def mcp_named(text):
+    """The connection (MCP server) names a helper's header lists under `mcpServers:` (a list of names, or a map of
+    name: definition). Names only."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    if not lines or lines[0].strip() != "---":
+        return []
+    end = next((i for i, l in enumerate(lines[1:], 1) if l.strip() == "---"), len(lines))
+    head = lines[1:end]
+    for i, line in enumerate(head):
+        if line.startswith("mcpServers:"):
+            same = line.split(":", 1)[1].strip()
+            if same:
+                return _list_words(same)
+            block = []
+            for l in head[i + 1:]:
+                if l.strip() and not (l[:1] in (" ", "\t") or l.startswith("- ")):
+                    break
+                if l.strip():
+                    block.append(l)
+            if not block:
+                return []
+            indent = min(len(l) - len(l.lstrip()) for l in block)
+            names = []
+            for l in block:
+                if len(l) - len(l.lstrip()) == indent:
+                    item = l.strip().removeprefix("- ").strip()
+                    names.append(item.split(":", 1)[0].strip() if ":" in item else item)
+            return [n for n in names if n]
+    return []
+
+
+def servers(root):
+    """The context's connections (MCP servers), from its standard `.mcp.json`: [{"name", "kind"}]. Names and the kind
+    (stdio, http, sse) only: commands, addresses, headers and keys are never read out."""
+    try:
+        found = json.loads((Path(root) / ".mcp.json").read_text(encoding="utf-8")).get("mcpServers", {})
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [{"name": n, "kind": (d.get("type") or ("http" if "url" in d else "stdio")) if isinstance(d, dict) else "stdio"}
+            for n, d in sorted(found.items())]
+
+
+def connections(team, root):
+    """Every connection, with the helpers that have it: [{"name", "kind", "configured", "used_by"}]. A helper may name one
+    the context doesn't set up (`configured` False); that is shown, and Health says so."""
+    configured = {s["name"]: s["kind"] for s in servers(root)}
+    named = sorted(set(configured) | {n for a in team["agents"] for n in a["mcp"]})
+    return [{"name": n, "kind": configured.get(n, "not set up"), "configured": n in configured,
+             "used_by": [a["name"] for a in team["agents"] if n in a["mcp"]]} for n in named]
+
+
+def usage(records):
+    """{helper: (times asked, when last)} from the conversation records: a helper is asked when a turn says "asking <name>: …"."""
+    out = {}
+    for rec in records:
+        for turn in rec.get("turns", []):
+            for e in turn.get("events", []):
+                if e.get("type") == "tool" and str(e.get("text", "")).startswith("asking "):
+                    name = e["text"][7:].split(":")[0].strip()
+                    n, last = out.get(name, (0, 0))
+                    out[name] = (n + 1, max(last, turn.get("time") or 0))
+    return out
 
 
 # ---------------------------------------------------------------- the files a person can read and change
@@ -171,9 +248,13 @@ def graph(team, assistant="Assistant"):
     return {"nodes": list(nodes.values()), "edges": edges}
 
 
-def health(team):
+WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "Bash"}
+
+
+def health(team, configured=None):
     """What looks wrong: [{"subject", "level": "problem" | "tip", "message", "advice", "fix"}]. `advice` says what to do;
-    `fix` is a request the person can hand to the assistant to do it."""
+    `fix` is a request the person can hand to the assistant to do it. `configured`: the names of the context's connections
+    (when given, a helper that names another is reported)."""
     out = []
     skills = {s["name"] for s in team["skills"]}
 
@@ -205,6 +286,46 @@ def health(team):
         if not a["tools"]:
             note(subject, "tip", "No tools are listed, so it can use every tool.", "List only the tools it needs.",
                  f"List the tools {who} needs in its header (its file is {a['file']}), and no more.")
+        if a["extra"]:
+            note(subject, "problem", f"Its header has {'a field' if len(a['extra']) == 1 else 'fields'} nothing reads: {', '.join(a['extra'])}.",
+                 "Take them out, or say it in the instructions.",
+                 f"Remove {', '.join(a['extra'])} from the header of {who} (its file is {a['file']}); nothing reads them. "
+                 "If they carry something that matters, say it in the instructions instead.")
+        writes = sorted(WRITE_TOOLS & set(a["tools"]))
+        if writes and re.search(r"read[- ]only", a["description"], re.I):
+            note(subject, "problem", f"It is described as read-only but can change things ({', '.join(writes)}).",
+                 "Take those tools off, or change the description.",
+                 f"{who} says it is read-only but lists {', '.join(writes)} among its tools (its file is {a['file']}). "
+                 "Take those tools off unless it really needs them, and make the description say what is true.")
+        if a["description"] and len(a["description"]) < 20:
+            note(subject, "tip", "Its description is very short.", "Say what it is for and when to use it: the assistant picks helpers by this.",
+                 f"Write a fuller description for {who} (its file is {a['file']}).")
+        if len(a["instructions"]) > 12_000:
+            note(subject, "tip", "Its instructions are very long.", "Long instructions are followed less closely; move detail into a skill.",
+                 f"Shorten the instructions of {who} (its file is {a['file']}): keep what matters and move detail into a skill.")
+        if configured is not None:
+            for server in a.get("mcp", []):
+                if server not in configured:
+                    note(subject, "problem", f"It uses the connection “{server}”, which this context doesn't set up.",
+                         "Take it off this helper, or set the connection up.",
+                         f"{who} names the connection {server}, but there is none in this context's .mcp.json. Take it off the helper "
+                         "unless it should be set up.")
+    used = {s for a in team["agents"] for s in a["skills"]}
+    for sk in team["skills"]:
+        subject, who = f"skill:{sk['name']}", f"the skill {sk['name']}"
+        folder = Path(sk["file"]).parent.name
+        if folder != sk["name"]:
+            note(subject, "problem", f"It is in the folder “{folder}” but named “{sk['name']}”.", "Make the two the same.",
+                 f"The skill in the folder {folder} is named {sk['name']}; make the folder name and the skill's name the same.")
+        if sk["name"] not in used:
+            note(subject, "tip", "No helper uses it.", "Name it in a helper's header, or remove it if it isn't needed.",
+                 f"No helper uses {who}: add it to the helper it belongs with, or remove it if it isn't needed.")
+        if sk["description"] and len(sk["description"]) < 20:
+            note(subject, "tip", "Its description is very short.", "Say what the skill does and when to use it.",
+                 f"Write a fuller description for {who} (its file is {sk['file']}).")
+        if len(sk["instructions"]) > 12_000:
+            note(subject, "tip", "It is very long.", "Split it into smaller skills.",
+                 f"Split {who} (its file is {sk['file']}) into smaller skills that each do one thing.")
     return out
 
 
@@ -294,3 +415,60 @@ def set_helper(root, name, description, tools, skills):
             at = max(before) if before else len(out)
             out[at:at] = new
     path.write_text("\n".join([lines[0], *out, *lines[end:]]), encoding="utf-8")
+
+
+def _header_lines(path):
+    lines = path.read_text(encoding="utf-8").split("\n")
+    end = next((i for i, l in enumerate(lines[1:], 1) if l.strip() == "---"), None) if lines[0].strip() == "---" else None
+    if end is None:
+        raise ValueError("This helper's settings couldn't be read: its file has no header.")
+    return lines, end
+
+
+def set_connection(root, name, server, give):
+    """Give a helper a connection (a server the context sets up) or take it away, the standard way: the server's name in the
+    helper's `mcpServers` list and, if the helper lists its tools, `mcp__<server>__*` there too (taking it away removes both).
+    Everything else in the file is left as it is."""
+    if not re.fullmatch(r"[\w.-]+", server or ""):
+        raise ValueError("Unknown connection.")
+    path = _path(root, "agent", name)
+    if not path.is_file():
+        raise ValueError("That helper isn't there any more.")
+    if give and server not in {s["name"] for s in servers(root)}:
+        raise ValueError(f"The {server} connection isn't set up here, so it can't be given to a helper.")
+    lines, end = _header_lines(path)
+    head, rest = lines[1:end], lines[end:]
+    names = mcp_named(path.read_text(encoding="utf-8"))
+    span = _field(head, "mcpServers")
+    if span and any(":" in l for l in head[span[0] + 1:span[1]]):
+        raise ValueError("This helper sets up its own connections inside its file. Ask the assistant to change them.")
+    prefix = f"mcp__{server}__"
+    tspan = _field(head, "tools")
+    if tspan:
+        same = head[tspan[0]].split(":", 1)[1].strip()
+        raw = [t.strip() for t in re.split(r",(?![^(]*\))", same)] if same else _list_words(" ".join(head[tspan[0] + 1:tspan[1]]))
+        tools = [t for t in raw if t]
+    else:
+        tools = []
+    if give:
+        names = names if server in names else names + [server]
+        if tools and not any(t.startswith(prefix) for t in tools):
+            tools.append(prefix + "*")
+    else:
+        names = [n for n in names if n != server]
+        kept = [t for t in tools if not t.startswith(prefix)]
+        if tools and not kept:  # an empty list would mean every tool: never widen a helper by taking something away
+            raise ValueError("This connection gives the helper its only tools: taking it away would leave it able to use every "
+                             "tool. Give it the tools it needs first.")
+        tools = kept
+    out = list(head)
+    if tools:  # (no tools listed: left so, the helper has every tool, its connections included)
+        sp = _field(out, "tools")
+        out[sp[0]:sp[1]] = [f"tools: {', '.join(tools)}"]
+    sp = _field(out, "mcpServers")
+    new = ["mcpServers:"] + [f"  - {n}" for n in names] if names else []
+    if sp:
+        out[sp[0]:sp[1]] = new
+    else:
+        out += new
+    path.write_text("\n".join([lines[0], *out, *rest]), encoding="utf-8")
