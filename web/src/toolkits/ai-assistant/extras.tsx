@@ -305,49 +305,9 @@ export function Guidance({ api, onAsk, only, documents = true, onChanged, canCha
   );
 }
 
-export const LEARN =
-  "Look back over this conversation. What would be worth remembering next time: my preferences, decisions we made, " +
-  "mistakes not to repeat? Put only those, as a short list, in a ```learned block. If there's nothing worth keeping, say so.";
-
-// What the assistant offered to keep, in the turn just finished.
-export function lessonIn(turn: ConversationView["turns"][number]): string {
-  const said = turn.events.map((e) => (e.type === "text" ? String(e.text) : "")).join("\n");
-  return /```learned\n([\s\S]*?)```/.exec(said)?.[1].trim() ?? "";
-}
-
-export function Lesson({ api, offered, onAsk }: { api: Api; offered: string; onAsk: () => void }) {
-  const [text, setText] = useState(offered);
-  const [state, setState] = useState("");
-  useEffect(() => {
-    setText(offered);
-    setState("");
-  }, [offered]);
-  if (!offered)
-    return (
-      <div className="ai-row">
-        <button className="ai-link ai-small" onClick={onAsk}>Learn from this conversation</button>
-      </div>
-    );
-  if (state === "kept") return <p className="ai-muted ai-small">Kept for next time. It’s under Guidance.</p>;
-  return (
-    <div className="ai-card">
-      <span>Keep this for next time? Change it as you like.</span>
-      <textarea aria-label="What to keep" rows={4} value={text} onChange={(e) => setText(e.target.value)} />
-      <div className="ai-row">
-        <button
-          className="ai-primary"
-          onClick={async () => {
-            const { data, error } = await api.POST("/api/assistant/learned", { body: { text } });
-            setState(data ? "kept" : problem(error));
-          }}
-        >
-          Keep
-        </button>
-        {state && <span className="ai-error">{state}</span>}
-      </div>
-    </div>
-  );
-}
+/** The first message of a "Learn from this session" conversation: it names the one to look back over (the server reads it). */
+export const learnFrom = (cid: string, title: string) => `[Learn from conversation ${cid}] What did we learn from “${title || "that conversation"}” that is worth keeping in the rules, helpers or skills?`;
+export const isLearning = (turns: ConversationView["turns"]) => !!turns[0]?.text.startsWith("[Learn from conversation");
 
 type Settings = components["schemas"]["AiSettings"];
 const WHEN = { ask: "ask me (approval card)", do: "apply without asking" };

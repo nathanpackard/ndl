@@ -70,6 +70,20 @@ Second option
 ```
 One option per line, each short (under about eight words) and able to stand alone as the person's reply. Put your
 recommendation first and mark it "(recommended)" if you have one. Don't number them. The person can still type something else."""
+# "Learn from this session": a mode every assistant with guidance has. It looks back over one saved conversation and proposes
+# small changes to the rules, helpers and skills, each as an approval card; it can change nothing else.
+LEARN = "learn"
+LEARN_LABEL = "Learn from this session"
+LEARN_FROM = re.compile(r"\[Learn from conversation ([\w-]{1,80})\]")
+LEARN_PROMPT = """The person has asked what was learned from a conversation, so that the standing rules, helpers and skills work better
+next time. The conversation to look back over is below (or, if a file is named, read that file first).
+
+Propose changes as actual Edit or Write calls, never as text diffs: each one is shown to the person as a card to approve or
+decline. Propose few, small, specific changes: a rule that would have prevented a mistake, a preference they stated more than
+once, know-how worth a skill. One conversation is thin evidence: a preference said once, or something they declined, is not a
+rule. Don't add what is already there, and don't make rules that only flatter the person. Only the rules, helpers, skills and
+documents can be changed in this mode, never the app's own content, and never a file the creator or the person keeps fixed:
+for those, say what you would change and why. If nothing is worth keeping, say so and change nothing."""
 # what an app may leave out; what it leaves out isn't offered to the AI or shown to the person
 FEATURES = ("files", "team", "choices", "guidance")
 OPT_IN = ("connections", "pieces")  # features an app turns on itself: features=(*FEATURES, "connections"); "pieces": documents changed a rule or paragraph at a time
@@ -500,7 +514,7 @@ class Conversation:
             setting_sources=[] if runs_commands(a.workdir()) else list(a.setting_sources),
             system_prompt={"type": "preset", "preset": "claude_code", "append": "\n\n".join(
                 [a.prompt(self)] + ([CHOICES_RULE] if "choices" in a.features else []) + a.report_text()
-                + a.persona_text())},
+                + a.persona_text() + a.mode_text(self))},
             allowed_tools=list(a.policy.allowed_tools),
             disallowed_tools=[*a.disallowed, *([] if "files" in a.features else ("Read", "Glob", "Grep", "Edit", "Write")),
                               *([] if "team" in a.features else ("Agent", "Task", "Skill"))],
@@ -642,7 +656,7 @@ class Conversation:
         if "files" in a.features:
             system += f" You may look at the files in {root} when the material doesn't say enough."
         system = "\n\n".join(p for p in (system, a.prompt(self), CHOICES_RULE if "choices" in a.features else "",
-                                         *a.report_text(), *a.persona_text(), team.rules(root), documents_mod.excerpts(root, a.documents), team.introduce(crew)) if p)
+                                         *a.report_text(), *a.persona_text(), *a.mode_text(self), team.rules(root), documents_mod.excerpts(root, a.documents), team.introduce(crew)) if p)
         message = "\n\n".join([*self._remembered(), *self.notes, *a.news(self),
                                *([self.context] if self.context else []), text])
         answer = lambda name, inp: self._team_call(crew, provider, root, gate, tools, name, inp)
@@ -892,10 +906,11 @@ class Assistant:
                  on_edit=None, after_turn=None, before_request=None, on_usage=None, guard_secrets=True,
                  secret_patterns=(), report_style=False, carry_on=False, allowance=None, place=None,
                  watch=None, validate=None, suggest_models=False, app_requests=False,
-                 name_note=False, settings=None, claude_login=False, feedback=False, documents=None):
+                 name_note=False, settings=None, claude_login=False, feedback=False, documents=None, learn_note=""):
         self.app, self.workdir, self.records, self.policy, self.prompt = app_id, workdir, records, policy, prompt
         self.default_name = name   # a string, or a function returning one (see `name`)
-        self.modes = modes or {"chat": "Conversation"}
+        self.modes = dict(modes or {"chat": "Conversation"})
+        self.learn_note = learn_note   # the app's own words for the learn mode: what its guidance is for, what to hold to
         self.unattended_modes = tuple(unattended_modes)
         self.model_for = model_for or (lambda mode: None)
         self.budget_for = budget_for or (lambda mode: None)
@@ -935,12 +950,31 @@ class Assistant:
         self.features = frozenset(features)
         self.preferred, self.providers = tuple(preferred), tuple(providers)
         self._hold_to_answers(self.chosen)
+        self._learn_mode(policy)
         self.provider_factory = provider_factory or models.provider
         self.usage_log = usage_log or (lambda: bugalug_home() / "usage.jsonl")
         self.limit = Limit(lambda: self.name)
         self.conversations = {}
         self.pending = {}   # approval id -> (conversation, future)
         self.edits = {}     # edit id -> what's needed to undo it (this run only)
+
+    def guidance_file(self, rel):
+        """Is this one of the files "Learn from this session" may change: the rules, the helpers and skills (when the app has
+        a team) and the app's named documents."""
+        if rel == "CLAUDE.md" or (rel.startswith(".claude/rules/") and rel.endswith(".md")):
+            return True
+        if "team" in self.features and (rel.startswith(".claude/agents/") or rel.startswith(".claude/skills/")):
+            return True
+        return rel in {path for _, path in documents_mod.normalized(self.documents).values()}
+
+    def _learn_mode(self, policy):
+        """Add the learn mode when the app has guidance files: it changes only those, and each change asks first."""
+        if "guidance" not in self.features or LEARN in self.modes:
+            return
+        self.modes[LEARN] = LEARN_LABEL
+        editable, setting = policy.editable, policy.setting
+        policy.editable = lambda rel, mode: self.guidance_file(rel) if mode == LEARN else editable(rel, mode)
+        policy.setting = lambda category, mode: ("never" if setting(category, mode) == "never" else "ask") if mode == LEARN else setting(category, mode)
 
     def _hold_to_answers(self, chosen):
         """The creator's answers narrow what the app's code asked for, never widen it."""
@@ -996,6 +1030,28 @@ class Assistant:
 
     def suggests_models(self):
         return self.settings.load()["suggest_models"] if self.settings else self.suggest_models
+
+    def mode_text(self, conv):
+        """What a mode adds to the instructions ([] for the usual ones). Learn: the instruction, the app's own words, and the
+        conversation to look back over: its log file when it has one, else what was said (cut short)."""
+        if conv.mode != LEARN:
+            return []
+        first = next((t.get("text", "") for t in conv.record.get("turns", [])), "")
+        m = LEARN_FROM.search(first)
+        rec = self.records.load(m.group(1)) if m else None
+        source = ""
+        if rec:
+            log = rec.get("log")
+            root = self.records.logs() if self.records.logs else None
+            if log and root and (Path(root) / log).is_file():
+                try:
+                    shown = (Path(root) / log).resolve().relative_to(Path(self.workdir()).resolve()).as_posix()
+                    source = f"The conversation is saved as the file {shown}: read it first."
+                except ValueError:
+                    source = ""
+            if not source:
+                source = "The conversation:\n\n" + self.records.markdown(rec)[:30_000]
+        return [LEARN_PROMPT, *([self.learn_note] if self.learn_note else []), source or "(The conversation could not be found: ask which one.)"]
 
     def persona_text(self):
         """The shared house rules every app's assistant follows: its name, model suggestions, app-change requests."""
@@ -1090,6 +1146,8 @@ class Assistant:
         mode = mode or next(iter(self.modes))
         if mode not in self.modes:
             raise ValueError(f"Unknown mode {mode!r}.")
+        if mode == LEARN and not self.may("rules"):
+            raise ValueError("What it works from is fixed by the app's creator, so there is nothing to learn into.")
         cid = cid or f"{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
         if not re.fullmatch(r"[\w-]{1,80}", cid):
             raise ValueError("That isn't a conversation id.")

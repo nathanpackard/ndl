@@ -1503,6 +1503,50 @@ class WhatAnotherModelIsGiven(DocumentsTheAppNames):
         self.assertEqual(documents.excerpts(root, {"gone": "docs/none.md"}), "")
 
 
+class LearnFromThisSession(DocumentsTheAppNames):
+    """2.24.0: one built-in mode that looks back over a saved conversation and proposes changes to the guidance files only."""
+
+    def assistant_with_log(self, **more):
+        a = self.make(documents=self.docs(), **more)
+        return a
+
+    def test_the_mode_exists_only_where_there_is_guidance(self):
+        from server.toolkits.ai_assistant.engine import FEATURES, LEARN
+        self.assertIn(LEARN, self.make().modes)
+        self.assertNotIn(LEARN, self.make(features=tuple(f for f in FEATURES if f != "guidance")).modes)
+        self.assertEqual(next(iter(self.make().modes)), "chat")  # the app's usual mode stays first
+
+    def test_it_may_change_the_guidance_files_and_nothing_else_and_always_asks(self):
+        from server.toolkits.ai_assistant.engine import LEARN
+        a = self.make(documents=self.docs())
+        pol = a.policy
+        for rel, ok in ((".claude/rules/learned.md", True), ("CLAUDE.md", True), (".claude/agents/editor.md", True),
+                        (".claude/skills/x/SKILL.md", True), ("docs/style-guide.md", True), ("notes/chapter.md", False), ("app.py", False)):
+            self.assertEqual(pol.editable(rel, LEARN), ok, rel)
+        self.assertEqual(pol.setting("edit", LEARN), "ask")
+
+    def test_the_creator_can_leave_the_rules_fixed(self):
+        from server.toolkits.ai_assistant.engine import LEARN
+        with mock.patch.object(limits, "answers", return_value={"user_can": ["their settings"]}):
+            a = self.make()
+        with self.assertRaises(ValueError):
+            a.conversation(None, LEARN)
+
+    def test_the_prompt_names_the_conversation_to_look_back_over(self):
+        from server.toolkits.ai_assistant.engine import LEARN
+        a = self.make(learn_note="This book's agents are its steward's to change.")
+        old = a.conversation("old1")
+        old.record["turns"].append({"time": 1, "text": "make it shorter", "events": [{"type": "text", "text": "Done, shorter."}], "cost": 0})
+        a.records.save(old.record)
+        conv = a.conversation("new1", LEARN)
+        conv.record["turns"].append({"time": 2, "text": "[Learn from conversation old1] what did we learn?", "events": [], "cost": 0})
+        text = "\n".join(a.mode_text(conv))
+        self.assertIn("Propose changes as actual Edit", text)
+        self.assertIn("steward's to change", text)
+        self.assertIn("make it shorter", text)           # no log file: what was said is given
+        self.assertEqual(a.mode_text(a.conversation("c3")), [])  # the usual modes add nothing
+
+
 class TeamConnections(TeamFromWritingBuddy):
     """2.22.0: a helper's outside connections, how often each helper was asked, and the checks the old Agents pane had."""
 

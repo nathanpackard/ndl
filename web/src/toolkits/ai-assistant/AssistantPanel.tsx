@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Action, instructions, parseBlocks, parseChoices, parseReply } from "./actions";
-import { History, LEARN, lessonIn, Lesson, QuestionCard, SettingsScreen } from "./extras";
+import { History, isLearning, learnFrom, QuestionCard, SettingsScreen } from "./extras";
 import { type AssistantEvent, assistantClient, type ConversationView, follow, type Model, type Overview, problem, type QueueItem } from "./client";
 import "./assistant.css";
 
@@ -422,7 +422,12 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
           {error}
         </p>
       )}
-      {!busy && info?.guidance && can.rules && turns.length > 0 && <Lesson api={api} offered={lessonIn(turns.at(-1)!)} onAsk={() => send(LEARN)} />}
+      {!busy && info?.guidance && can.rules && cid && info.modes.learn && turns.length > 0 && !isLearning(turns) && (
+        <div className="ai-row">
+          <button className="ai-link ai-small" title="Looks back over this conversation and proposes changes to the rules, helpers and skills, each for you to approve"
+            onClick={() => send(learnFrom(cid, (turns[0]?.text ?? "").slice(0, 60)), "learn", true)}>Learn from this session</button>
+        </div>
+      )}
       {queue.length > 0 && cid && <Queue api={api} cid={cid} items={queue} onChange={setQueue} name={name} busy={busy} onStop={stop} />}
       <form
         className="ai-composer"

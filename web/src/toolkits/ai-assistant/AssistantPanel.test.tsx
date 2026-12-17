@@ -151,25 +151,46 @@ describe("AssistantPanel", () => {
     expect(server.unknown).toEqual([]);
   });
 
-  it("lets the person change what it works from, and keep what was learned only when they say", async () => {
+  it("offers Learn from this session, which opens the learn mode on that conversation", async () => {
     const files = { helpers: true, files: [{ kind: "agent", name: "editor", file: ".claude/agents/editor.md", text: "Be kind." }] };
-    const said = "Here:\n```learned\nPrefers short lines.\n```";
     const server = fakeServer({
-      "GET /api/assistant": () => ({ ...overview(), guidance: true }),
+      "GET /api/assistant": () => ({ ...overview(), guidance: true, modes: { chat: "Conversation", learn: "Learn from this session" } }),
       "GET /api/assistant/conversations/{cid}": () => ({ id: "c9", title: "t", mode: "chat", busy: false, queue: [],
-        turns: [{ time: 1, text: "learn", cost: 0, events: [{ type: "text", text: said }] }] }),
+        turns: [{ time: 1, text: "make it shorter", cost: 0, events: [{ type: "text", text: "Done." }] }] }),
+      "POST /api/assistant/conversations": () => ({ id: "n1" }),
+      "POST /api/assistant/conversations/{cid}/send": () => ({ state: "started", queue: [] }),
+      "GET /api/assistant/conversations/{cid}/stream": () => sse({ type: "start", turn: 0 }, { type: "done", cost: 0 }),
       "GET /api/assistant/guidance": () => files,
       "PUT /api/assistant/guidance": () => files,
-      "POST /api/assistant/learned": () => files,
       "GET /api/assistant/team": () => ({ agents: [], skills: [], nodes: [], edges: [], findings: [], connections: [], can_connect: false }),
     });
     render(<AssistantPanel conversation="c9" />);
-    const keep = await screen.findByLabelText("What to keep");
-    expect((keep as HTMLTextAreaElement).value).toBe("Prefers short lines.");
-    expect(server.calls("POST /api/assistant/learned")).toEqual([]);
-    await userEvent.type(keep, " Always.");
-    await userEvent.click(screen.getByRole("button", { name: "Keep" }));
-    expect(server.calls("POST /api/assistant/learned")[0].body).toEqual({ text: "Prefers short lines. Always." });
+    await userEvent.click(await screen.findByRole("button", { name: "Learn from this session" }));
+    await waitFor(() => expect(server.calls("POST /api/assistant/conversations")[0].body).toEqual({ mode: "learn" }));
+    await waitFor(() => expect(JSON.stringify(server.calls("POST /api/assistant/conversations/{cid}/send")[0].body)).toContain("[Learn from conversation c9]"));
+  });
+
+  it("doesn't offer Learn from this session inside a learning conversation", async () => {
+    fakeServer({
+      "GET /api/assistant": () => ({ ...overview(), guidance: true, modes: { chat: "Conversation", learn: "Learn from this session" } }),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "l1", title: "t", mode: "learn", busy: false, queue: [],
+        turns: [{ time: 1, text: "[Learn from conversation c9] what did we learn?", cost: 0, events: [{ type: "text", text: "Nothing yet." }] }] }),
+      "GET /api/assistant/guidance": () => ({ helpers: true, files: [], documents: [] }),
+    });
+    render(<AssistantPanel conversation="l1" />);
+    await screen.findByText("Nothing yet.");
+    expect(screen.queryByRole("button", { name: "Learn from this session" })).toBeNull();
+  });
+
+  it("lets the person change what it works from", async () => {
+    const files = { helpers: true, files: [{ kind: "agent", name: "editor", file: ".claude/agents/editor.md", text: "Be kind." }] };
+    const server = fakeServer({
+      "GET /api/assistant": () => ({ ...overview(), guidance: true }),
+      "GET /api/assistant/guidance": () => files,
+      "PUT /api/assistant/guidance": () => files,
+      "GET /api/assistant/team": () => ({ agents: [], skills: [], nodes: [], edges: [], findings: [], connections: [], can_connect: false }),
+    });
+    render(<AssistantPanel />);
     await openTab("Team");
     await userEvent.click(await screen.findByText("Add a helper or skill, or edit one’s instructions"));
     await userEvent.click(await screen.findByRole("button", { name: "editor" }));
