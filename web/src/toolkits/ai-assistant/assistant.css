@@ -40,6 +40,8 @@
 .ai-panel .ai-stop { color: var(--ai-muted); }
 .ai-panel .ai-stop:hover { color: #b3261e; border-color: #b3261e; }
 .ai-panel .ai-link { border: 0; padding: 2px; color: var(--ai-muted); text-decoration: underline; }
+.ai-panel .ai-after { justify-content: space-between; }
+.ai-panel .ai-after .ai-new { margin-left: auto; }
 .ai-head select { font: inherit; max-width: 100%; color: var(--ai-fg); background: var(--surface, var(--card, var(--bg, Canvas))); border: 1px solid var(--ai-line); border-radius: 6px; padding: 2px 4px; }
 /* the menu's own colors must be the app's too: a browser's white menu under light text can't be read */
 .ai-head select option, .ai-head select optgroup { background: var(--surface, var(--card, var(--bg, Canvas))); color: var(--ai-fg); }

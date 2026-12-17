@@ -427,10 +427,15 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
           {error}
         </p>
       )}
-      {!busy && info?.guidance && can.rules && cid && info.modes.learn && turns.length > 0 && !isLearning(turns) && (
-        <div className="ai-row">
-          <button className="ai-link ai-small" title="Looks back over this conversation and proposes changes to the rules, helpers and skills, each for you to approve"
-            onClick={() => send(learnFrom(cid, (turns[0]?.text ?? "").slice(0, 60)), "learn", true)}>Learn from this session</button>
+      {!busy && cid && turns.length > 0 && (
+        <div className="ai-row ai-after">
+          {info?.guidance && can.rules && info.modes.learn && !isLearning(turns) && (
+            <button className="ai-link ai-small" title="Looks back over this conversation and proposes changes to the rules, helpers and skills, each for you to approve"
+              onClick={() => send(learnFrom(cid, (turns[0]?.text ?? "").slice(0, 60)), "learn", true)}>Learn from this session</button>
+          )}
+          {can.conversations && (
+            <button className="ai-link ai-small ai-new" title="Start fresh. This conversation is kept, in the list at the top" onClick={startNew}>New conversation</button>
+          )}
         </div>
       )}
       {queue.length > 0 && cid && <Queue api={api} cid={cid} items={queue} onChange={setQueue} name={name} busy={busy} onStop={stop} />}

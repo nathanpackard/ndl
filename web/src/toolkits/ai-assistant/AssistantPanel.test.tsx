@@ -298,6 +298,19 @@ describe("AssistantPanel", () => {
     expect(server.calls("PUT /api/assistant/helpers/{name}")[0].body).toEqual({ description: "Edits prose gently", tools: ["Read", "Glob"], skills: ["ghost"] });
   });
 
+  it("starts a new conversation from under the one showing, which is kept", async () => {
+    fakeServer({
+      "GET /api/assistant": () => overview(),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c9", title: "t", mode: "chat", busy: false, queue: [],
+        turns: [{ time: 1, text: "an earlier question", cost: 0, events: [] }] }),
+    });
+    render(<AssistantPanel conversation="c9" />);
+    expect(await screen.findByText("an earlier question")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "New conversation" }));
+    expect(screen.queryByText("an earlier question")).toBeNull();
+    expect(screen.queryByRole("button", { name: "New conversation" })).toBeNull(); // nothing said yet: not offered
+  });
+
   it("offers Try again after a provider was busy, and sends the same message", async () => {
     const server = fakeServer({
       "GET /api/assistant": () => overview(),
