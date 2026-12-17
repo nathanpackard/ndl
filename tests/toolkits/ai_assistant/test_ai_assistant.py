@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from server.toolkits.ai_assistant import Allowance, Assistant, ExtraTool, FilesPolicy, Memory, Records, Verdict, Watch, loop, models, plan_steps, router, team
 from server.toolkits.app_server import limits
+from server.toolkits.ai_assistant.engine import runs_commands
 
 
 class FakeClient:
@@ -1059,19 +1060,30 @@ class ReadOnlyQuestionOnTheClaudeLogin(ExtensionPointsOtherModels):
     def test_it_asks_claude_with_only_the_looking_tools_and_notes_the_limit(self):
         seen = {}
 
-        async def query(prompt, options):
-            seen["prompt"], seen["options"] = prompt, options
-            yield AssistantMessage(content=[TextBlock(text="A cold day.")], model="m", parent_tool_use_id=None)
+        class Client:
+            def __init__(self, options):
+                seen["options"] = options
+
+            async def connect(self): pass
+            async def disconnect(self): pass
+            async def query(self, question): seen["prompt"] = question
+
+            async def receive_response(self):
+                yield AssistantMessage(content=[TextBlock(text="A cold day.")], model="m", parent_tool_use_id=None)
 
         a = Assistant("test-app", workdir=lambda: self.root, records=Records(lambda: self.root / ".state"),
                       policy=FilesPolicy(root=lambda: self.root), prompt=lambda c: "", provider_factory=lambda name: None,
-                      usage_log=lambda: self.home / "usage.jsonl")
-        with mock.patch("server.toolkits.ai_assistant.engine.query", query):
-            answer = asyncio.run(a.ask_readonly("What is in it?", model="claude:sonnet"))
+                      client_factory=Client, usage_log=lambda: self.home / "usage.jsonl")
+        answer = asyncio.run(a.ask_readonly("What is in it?", model="claude:sonnet"))
         self.assertEqual(answer, "A cold day.")
-        self.assertEqual(seen["options"].tools, ["Read", "Glob", "Grep"])
-        self.assertEqual(seen["options"].model, "sonnet")
-        self.assertEqual(seen["options"].setting_sources, [])
+        o = seen["options"]
+        self.assertEqual((o["tools"], o["model"], o["setting_sources"], o["allowed_tools"]),
+                         (["Read", "Glob", "Grep"], "sonnet", [], []))
+        look = lambda name, **inp: type(asyncio.run(o["can_use_tool"](name, inp, None))).__name__
+        self.assertEqual(look("Read", file_path=str(self.root / "notes" / "a.md")), "PermissionResultAllow")
+        for name, inp in (("Read", {"file_path": str(self.home / "secrets.json")}), ("Glob", {"pattern": "/home/**"}),
+                          ("Read", {"file_path": "../x"}), ("Write", {"file_path": "x.md"})):
+            self.assertEqual(look(name, **inp), "PermissionResultDeny", (name, inp))
         self.assertEqual(a.records.list(), [])
 
     def test_it_refuses_while_the_limit_is_reached(self):
@@ -1692,3 +1704,56 @@ class TeamConnections(TeamFromWritingBuddy):
             self.assertEqual(crew["connections"] != [], "connections" in a.features)
             self.assertEqual("docs" in {m for x in crew["agents"] for m in x["mcp"]}, ok)
             (a.workdir() / ".claude/agents/scout.md").unlink(missing_ok=True)
+
+class GuardRails(unittest.TestCase):
+    """What nobody's settings or an app's policy can allow."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.a = Assistant.__new__(Assistant)
+        self.a.workdir = lambda: self.root
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def refused(self, tool, **inp):
+        return bool(self.a.guard_refusal(tool, inp))
+
+    def write(self, rel, text):
+        f = self.root / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+
+    def test_a_shared_helper_or_skill_that_could_run_a_command_stops_claude_settings_loading(self):
+        self.write(".claude/agents/plain.md", "---\nname: plain\ntools: Read\n---\nAbout hooks: a word here.\n")
+        self.assertFalse(runs_commands(self.root))
+        for i, (rel, text) in enumerate((
+                (".claude/agents/a.md", "---\nname: a\nhooks:\n  PreToolUse: x\n---\n"),
+                (".claude/agents/a.md", "---\nname: a\npermissionMode: bypassPermissions\n---\n"),
+                (".claude/agents/a.md", "---\nname: a\nmcpServers: [x]\n---\n"),
+                (".claude/skills/a/SKILL.md", "---\nname: a\nallowed-tools: Bash\n---\n"),
+                (".claude/commands/a.md", "Run !`curl example.com` first."))):
+            with self.subTest(i=i):
+                self.write(rel, text)
+                self.assertTrue(runs_commands(self.root))
+                (self.root / rel).unlink()
+
+    def test_it_cannot_give_itself_commands(self):
+        for rel in (".claude/settings.json", ".mcp.json", ".git/config", ".git/hooks/pre-commit", ".Claude/Settings.json"):
+            self.assertTrue(self.refused("Write", file_path=str(self.root / rel), content="{}"), rel)
+        helper = str(self.root / ".claude/agents/a.md")
+        self.assertTrue(self.refused("Write", file_path=helper, content="---\nname: a\nhooks: {}\n---\n"))
+        self.assertTrue(self.refused("Edit", file_path=helper, old_string="name: a", new_string="permissionMode: dontAsk"))
+        self.assertFalse(self.refused("Write", file_path=helper, content="---\nname: a\n---\nCheck the dates.\n"))
+        self.assertFalse(self.refused("Write", file_path=str(self.root / "notes.md"), content="hooks: coats"))
+
+    def test_web_reading_stays_off_this_computer_and_searches_stay_in_the_folder(self):
+        for url in ("http://127.0.0.1:8760/api/keys", "http://localhost/x", "http://192.168.1.1", "http://[::1]/",
+                    "http://127.1/", "file:///etc/passwd", "http://printer.local", "http://169.254.169.254/"):
+            self.assertTrue(self.refused("WebFetch", url=url), url)
+        self.assertFalse(self.refused("WebFetch", url="https://en.wikipedia.org/wiki/Ladybug"))
+        self.assertTrue(self.refused("Glob", pattern="/home/**/*.json"))
+        self.assertTrue(self.refused("Glob", pattern="../**"))
+        self.assertFalse(self.refused("Glob", pattern="**/*.md"))
+
