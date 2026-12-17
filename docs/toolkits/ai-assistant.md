@@ -38,6 +38,8 @@ models → `providers` ("on this computer" = `ollama`, "Claude login" = `claude`
 refusing everything, or `editable` for their files; team, choices → `features`; dock → `Dock` or not;
 logs → `Records(logs=…)`.
 
+- **Show cost** (`show_cost`, no unless asked): each answer's estimated cost under it. Record the answer; no code needed.
+
 ## What an app customizes
 
 - **`prompt`, `name`, `preferred`, `providers`** (leave out a kind of model: `("ollama",)` keeps everything local).

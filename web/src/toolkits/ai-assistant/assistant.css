@@ -13,7 +13,17 @@
 .ai-transcript { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-right: 4px; }
 .ai-turn { display: flex; flex-direction: column; gap: 6px; }
 .ai-you { align-self: flex-end; max-width: 85%; white-space: pre-wrap; background: var(--ai-card); border: 1px solid var(--ai-line); border-radius: 12px 12px 2px 12px; padding: 6px 10px; }
-.ai-text { white-space: pre-wrap; }
+.ai-text > * { margin: 0 0 8px; }
+.ai-text > *:last-child { margin-bottom: 0; }
+.ai-text p { white-space: pre-wrap; }
+.ai-text h3, .ai-text h4, .ai-text h5, .ai-text h6 { font-size: 1em; margin-top: 10px; }
+.ai-text ul, .ai-text ol { padding-left: 20px; }
+.ai-text li { margin-bottom: 2px; }
+.ai-text li.ai-deeper { margin-left: 18px; }
+.ai-text code { font-size: 0.9em; overflow-wrap: anywhere; }
+.ai-text pre { white-space: pre; overflow-x: auto; }
+.ai-text table { display: block; overflow-x: auto; border-collapse: collapse; }
+.ai-text th, .ai-text td { border: 1px solid currentColor; border-color: color-mix(in srgb, currentColor 25%, transparent); padding: 3px 8px; text-align: left; }
 .ai-tool { color: var(--ai-muted); font-size: 0.85em; }
 .ai-sub { padding-left: 14px; }
 .ai-refused { color: #a14a00; font-size: 0.9em; }
@@ -137,3 +147,21 @@
 .ai-piece-heading { display: flex; gap: 8px; align-items: baseline; margin-top: 6px; }
 .ai-piece-edit { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 6px; }
 .ai-spacer { flex: 1; }
+
+/* Settings in a narrow panel. A tick box stays beside its words; a choice sits beside its label when there's room and
+   takes the whole width under it when there isn't; the close button keeps its corner when the tabs wrap. */
+/* (the words and any explanation after them share the column beside the box) */
+.ai-settingsscreen label:has(> input[type="checkbox"], > input[type="radio"]) { display: grid; grid-template-columns: auto 1fr; align-items: start; column-gap: 8px; }
+.ai-settingsscreen label:has(> input[type="checkbox"], > input[type="radio"]) > :not(input) { grid-column: 2; }
+.ai-settingsscreen label > input[type="checkbox"], .ai-settingsscreen label > input[type="radio"] { margin: 0.3em 0 0; }
+.ai-settingsscreen fieldset label:has(> input) { display: inline-grid; margin-right: 10px; }
+.ai-settingsscreen .ai-cat { flex-wrap: wrap; justify-content: flex-start; gap: 2px 8px; }
+.ai-settingsscreen .ai-cat > span { flex: 1 1 9em; }
+.ai-settingsscreen .ai-cat > select { flex: 1 1 15em; min-width: 0; max-width: 100%; }
+.ai-settingsscreen label:has(> input[type="number"]) { flex-wrap: nowrap; justify-content: space-between; }
+.ai-settingsscreen input[type="number"] { flex: none; width: 5.5em; }
+.ai-settingsscreen select, .ai-settingsscreen textarea, .ai-settingsscreen input[type="text"] { max-width: 100%; box-sizing: border-box; }
+.ai-settingsscreen .ai-tabs { position: relative; padding-right: 28px; }
+.ai-settingsscreen .ai-tabs .ai-close { position: absolute; top: 2px; right: 0; }
+.ai-settingsscreen { container-type: inline-size; }
+@container (max-width: 330px) { .ai-tabs { column-gap: 0; } .ai-settingsscreen .ai-tabs .ai-tab { font-size: 0.8em; padding: 4px 3px; } }

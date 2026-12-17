@@ -566,3 +566,39 @@ describe("AssistantPanel", () => {
     expect(box.value).toBe("");  // the same request isn't applied twice
   });
 });
+
+describe("answers and long conversations", () => {
+  const open = (turns: object[], more: object = {}) => {
+    fakeServer({
+      "GET /api/assistant": () => ({ ...overview(), ...more }),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "m1", title: "t", mode: "chat", busy: false, queue: [], turns }),
+    });
+  };
+  const turn = (text: string, answer: string, cost = 0) => ({ time: 1, text, cost, events: [{ type: "text", text: answer }] });
+
+  it("shows formatting, never as HTML, and only safe links", async () => {
+    open([turn("q", "## Done\n\n**What changed**\n- one `file`\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<img src=x> [bad](javascript:alert(1)) [web](https://example.com)")]);
+    const onDocument = vi.fn();
+    const { container } = render(<AssistantPanel conversation="m1" onDocument={onDocument} />);
+    expect((await screen.findByText("What changed")).tagName).toBe("STRONG");
+    expect(container.querySelectorAll(".ai-text li").length).toBe(2);
+    expect(container.querySelector(".ai-text table td")?.textContent).toBe("1");
+    expect(container.querySelector(".ai-text img")).toBeNull();
+    expect([...container.querySelectorAll(".ai-text a")].map((a) => a.textContent)).toEqual(["web"]);
+  });
+
+  it("opens at the latest turns, and shows each cost only when the creator says so", async () => {
+    const turns = Array.from({ length: 25 }, (_, n) => turn(`question ${n}`, "yes", 0.5));
+    open(turns);
+    const { container, unmount } = render(<AssistantPanel conversation="m1" />);
+    expect(await screen.findByText("question 24")).toBeTruthy();
+    expect(screen.queryByText("question 4")).toBeNull();
+    expect(container.querySelector(".ai-cost")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Show earlier (5 more)" }));
+    expect(screen.getByText("question 0")).toBeTruthy();
+    unmount();
+    open(turns, { cost: true });
+    render(<AssistantPanel conversation="m1" />);
+    expect((await screen.findAllByText("≈ $0.50")).length).toBe(20);
+  });
+});

@@ -13,7 +13,7 @@ export type Team = components["schemas"]["Team"];
 
 // What a turn is made of, as the server sends it (one shape per `type`).
 export type AssistantEvent =
-  | { type: "retry"; why: string; at: number; again: string } // a provider was busy or limited: send `again` to carry on
+  | { type: "retry"; why: string; at: number; again: string; auto?: boolean; choose?: boolean } // a provider was busy or limited: send `again` to carry on
   | { type: "start"; turn: number }
   | { type: "text"; text: string }
   | { type: "delta"; text: string } // the answer as it's written (the whole of it follows as "text")

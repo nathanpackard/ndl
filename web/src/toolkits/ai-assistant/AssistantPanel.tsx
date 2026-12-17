@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Action, instructions, parseBlocks, parseChoices, parseReply } from "./actions";
 import { History, isLearning, learnFrom, QuestionCard, SettingsScreen } from "./extras";
 import { type AssistantEvent, assistantClient, type ConversationView, follow, type Model, type Overview, problem, type QueueItem } from "./client";
+import { Markdown } from "./markdown";
 import "./assistant.css";
 
 export interface AssistantPanelProps {
@@ -37,7 +38,14 @@ export interface AssistantPanelProps {
   /** Told when the overview arrives: may the people using the app change what the assistant works from (so "learn from this" makes sense)? */
   onLearning?: (allowed: boolean) => void;
   slots?: (slots: { headerEnd: HTMLElement; belowHeader: HTMLElement }) => void;
+  /** The host's own card for an event it adds to a turn (return nothing to leave the event to the panel). */
+  renderEvent?: (event: Record<string, unknown>) => React.ReactNode;
+  /** A link in an answer to one of the app's documents (`docs/x.md`) was pressed. Without this it isn't a link. */
+  onDocument?: (path: string) => void;
 }
+
+/** How many turns show at first; earlier ones are a press away. */
+const PAGE = 20;
 
 type Turn = ConversationView["turns"][number];
 type Api = ReturnType<typeof assistantClient>;
@@ -63,7 +71,7 @@ const kept = {
   },
 };
 
-export function AssistantPanel({ conversation, mode, onConversation, onEdited, placeholder, contextId, context, actions = [], suggestions = [], afterReply, onStatus, command, prefill, onDictate, slots, onLearning }: AssistantPanelProps) {
+export function AssistantPanel({ conversation, mode, onConversation, onEdited, placeholder, contextId, context, actions = [], suggestions = [], afterReply, onStatus, command, prefill, onDictate, slots, onLearning, renderEvent, onDocument }: AssistantPanelProps) {
   const api = useMemo(() => assistantClient(contextId), [contextId]);
   const modelKey = "ai-model", lastKey = `ai-conversation:${contextId ?? ""}`;
   const [model, setModel] = useState(() => kept.get(modelKey));
@@ -79,6 +87,10 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
+  const [pages, setPages] = useState(1);
+  const [planned, setPlanned] = useState(0); // the time the person asked it to carry on at by itself
+  const retried = useRef(new Set<number>());
+  useEffect(() => { setPages(1); setPlanned(0); }, [cid]);
   const declined = useRef(new Set<string>()); // models the person said no to: not offered again in this conversation
   const following = useRef<AbortController | null>(null);
   const shown = useRef(cid); // the conversation now showing, for what arrives later
@@ -266,6 +278,18 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
       afterReply?.(after.current, cid);
     }
   }, [busy, cid, turns.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A turn that stopped because a service was busy or out of allowance is sent again when that's over: by itself
+  // when the server says so (`auto`), or when the person asked for it (`choose`). Once each.
+  const waiting = turns.at(-1)?.events.find((e) => e.type === "retry") as { at: number; again: string; auto?: boolean; choose?: boolean } | undefined;
+  const due = waiting?.again && (waiting.auto || planned === waiting.at) ? waiting : undefined;
+  useEffect(() => {
+    if (!due || busy || retried.current.has(due.at) || due.at * 1000 < Date.now() - 5000) return;
+    const timer = setTimeout(() => {
+      retried.current.add(due.at);
+      sending.current(due.again);
+    }, Math.max(0, due.at * 1000 - Date.now()) + (due.choose ? 5000 : 0)); // (a few seconds after a limit resets)
+    return () => clearTimeout(timer);
+  }, [due?.at, due?.again, busy]); // eslint-disable-line react-hooks/exhaustive-deps
   const [dictating, setDictating] = useState(false);
   const recognition = useRef<any>(null);
   const Dictation = typeof window !== "undefined" ? (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition : undefined;
@@ -355,15 +379,26 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
       )}
       <div className="ai-transcript">
         {turns.length === 0 && !placeholder && <p className="ai-muted">Ask {look.icon ? `${look.icon} ` : ""}{name} anything about what you're working on.</p>}
-        {turns.map((t, n) => (
+        {turns.length > pages * PAGE && (
+          <button type="button" className="ai-link ai-small" onClick={() => setPages((p) => p + 1)}>Show earlier ({turns.length - pages * PAGE} more)</button>
+        )}
+        {turns.map((t, n) => n < turns.length - pages * PAGE ? null : (
           <div key={n} className="ai-turn">
             <div className="ai-you">{t.text}</div>
             {t.events.map((e, i) => {
               const ev = e as unknown as AssistantEvent;
+              const own = renderEvent?.(e);
+              if (own) return <div key={i}>{own}</div>;
               if (ev.type === "question") return <QuestionCard key={i} ev={ev} settled={n < turns.length - 1 || busy} onSend={(text) => send(text)} />;
               if (ev.type === "retry") return (
                 <div key={i} className="ai-refused">⏸ {ev.why}{" "}
-                  {n === turns.length - 1 && !busy && <button type="button" onClick={() => send(ev.again)}>Try again</button>}
+                  {n === turns.length - 1 && !busy && ev.again && (
+                    <>
+                      {(ev.auto || planned === ev.at) && ev.at * 1000 > Date.now() && <span>Sending it again at {clock(ev.at)}. </span>}
+                      {ev.choose && planned !== ev.at && ev.at * 1000 > Date.now() && <button type="button" onClick={() => setPlanned(ev.at)}>Carry on by itself at {clock(ev.at)}</button>}{" "}
+                      <button type="button" onClick={() => send(ev.again)}>Try again</button>
+                    </>
+                  )}
                 </div>
               );
               if (ev.type !== "text") return <Event key={i} ev={ev} onAnswer={answer} onUndo={undo} />;
@@ -372,7 +407,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
               const { words, proposals, problems } = parseReply(offer.words, actions);
               return (
                 <div key={i}>
-                  <div className="ai-text">{words}</div>
+                  <Markdown text={words} onDocument={onDocument} />
                   {proposals.map((p, j) => {
                     const key = `${n}-${i}-${j}`, done = applied[key];
                     return (
@@ -410,9 +445,10 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
                 </div>
               );
             })}
+            {info?.cost && t.cost > 0 && <div className="ai-muted ai-small ai-cost" title="At API rates. On a subscription it counts against your plan's limits.">≈ ${t.cost.toFixed(2)}</div>}
           </div>
         ))}
-        {busy && live && <div className="ai-text">{live.split("```")[0]}</div>}
+        {busy && live && <Markdown text={live.split("```")[0]} />}
         {busy && <p className="ai-muted ai-working">Working…</p>}
         {turns.length === 0 && (
           <div className="ai-choices">
@@ -478,6 +514,8 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
     </section>
   );
 }
+
+const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 function Event({ ev, onAnswer, onUndo }: { ev: AssistantEvent; onAnswer: (id: string, allow: boolean, note: string) => void; onUndo: (id: string) => void }) {
   switch (ev.type) {

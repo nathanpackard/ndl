@@ -1065,6 +1065,12 @@ export interface components {
             allowance: components["schemas"]["Meter"] | null;
             /** Conversations */
             conversations: components["schemas"]["ConversationSummary"][];
+            /**
+             * Cost
+             * @description show what each turn cost (the creator decides)
+             * @default false
+             */
+            cost: boolean;
         };
         /** Piece */
         Piece: {

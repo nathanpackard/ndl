@@ -263,6 +263,7 @@ class Overview(Reply):
     coding_url: Optional[str] = Field(None, description="where an app-change request can be handed on, when the app runs on Bugalug")
     allowance: Optional[Meter] = Field(None, description="the usage meter, when the app sets an allowance")
     conversations: list[ConversationSummary]
+    cost: bool = Field(False, description="show what each turn cost (the creator decides)")
 
 
 class QueueItem(Reply):
@@ -378,6 +379,7 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
         offered, crew = a.choices(), a.team()
         return Overview(guidance="guidance" in a.features, team=bool(crew["agents"] or crew["skills"]), available=bool(offered), name=a.name, modes=a.modes, models=offered, model=a.model(),
                         limit=a.limit.view(), conversations=a.records.list(), suggest_models=a.suggests_models(), settings=bool(a.settings), told=a.told(), told_open=a.told_open(), can=Can(**{k: a.may(k) for k in Can.model_fields}), look=Look(**a.look()),
+                        cost=a.chosen.get("show_cost") is True,
                         coding_url=os.environ.get("BUGALUG_CODING_URL") if a.app_requests else None,
                         allowance=a.allowance.view(a.allowance.who(None)) if a.allowance else None)
 
