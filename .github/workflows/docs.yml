@@ -47,7 +47,8 @@ jobs:
         # depends on building the demo/app binaries first.
         run: |
           sudo apt-get update
-          sudo apt-get install -y doxygen graphviz cmake libtbb-dev
+          # ffmpeg: the color_video demo decodes a real video, and its tutorial page comes from running it
+          sudo apt-get install -y doxygen graphviz cmake libtbb-dev ffmpeg
 
       - name: Configure
         # Tests are skipped here on purpose: the docs job only needs the
