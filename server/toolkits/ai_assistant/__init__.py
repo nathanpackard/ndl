@@ -38,7 +38,7 @@ from .settings import Settings
 from .policy import EDIT_TOOLS, READ_TOOLS, Allow, Ask, Deny, FilesPolicy, Hold, diff_html_to_text, edit_preview, word_diff_html
 from .shell import command_refusal
 
-VERSION = "2.24.0"
+VERSION = "2.25.0"
 HERE = ("127.0.0.1", "localhost", "::1")
 CONTEXT_HEADER = "x-assistant-context"
 
@@ -62,6 +62,7 @@ class ConversationSummary(Reply):
 
 
 class Model(Reply):
+    about: str = Field("", description="what it's good for, in a line")
     id: str
     label: str
     provider: str

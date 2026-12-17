@@ -318,7 +318,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
   const current = offered.find((m) => m.id === model) ?? offered.find((m) => m.id === info?.model);
   const group = (label: string, list: Model[]) =>
     list.length ? (
-      <optgroup label={label}>{list.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}</optgroup>
+      <optgroup label={label}>{list.map((m) => <option key={m.id} value={m.id} title={m.about}>{m.label}</option>)}</optgroup>
     ) : null;
   return (
     <section className={`ai-panel${look.theme === "light" ? " ai-light" : look.theme === "dark" ? " ai-dark" : ""}`} aria-label={name} data-view={view}
@@ -361,6 +361,11 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
             {t.events.map((e, i) => {
               const ev = e as unknown as AssistantEvent;
               if (ev.type === "question") return <QuestionCard key={i} ev={ev} settled={n < turns.length - 1 || busy} onSend={(text) => send(text)} />;
+              if (ev.type === "retry") return (
+                <div key={i} className="ai-refused">⏸ {ev.why}{" "}
+                  {n === turns.length - 1 && !busy && <button type="button" onClick={() => send(ev.again)}>Try again</button>}
+                </div>
+              );
               if (ev.type !== "text") return <Event key={i} ev={ev} onAnswer={answer} onUndo={undo} />;
               const blocks = parseBlocks(ev.text.replace(/```learned\n[\s\S]*?```/g, "").trim());
               const offer = parseChoices(blocks.words);

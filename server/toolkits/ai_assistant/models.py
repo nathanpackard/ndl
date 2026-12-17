@@ -21,6 +21,13 @@ MAKERS = {"claude": "Anthropic", "anthropic": "Anthropic", "google": "Google", "
 CLAUDE = {"opus": "Opus", "sonnet": "Sonnet", "haiku": "Haiku"}
 ANTHROPIC = {"claude-opus-5-5": "Opus 5.5", "claude-sonnet-5-5": "Sonnet 5.5", "claude-haiku-4-5-20251001": "Haiku 4.5"}
 OPENAI = {"gpt-4o": "GPT-4o", "gpt-4-turbo": "GPT-4 Turbo"}
+ABOUT = {"claude:": "Claude Code's own choice, on your own Claude subscription",
+         "claude:opus": "the most capable, for big or tricky work; uses your allowance fastest",
+         "claude:sonnet": "capable and quicker; a good everyday choice that lasts longer",
+         "claude:haiku": "the fastest and lightest, for small, clear requests; lasts longest",
+         "anthropic:claude-opus-5-5": "most capable", "anthropic:claude-sonnet-5-5": "a good everyday choice",
+         "anthropic:claude-haiku-4-5-20251001": "lightest and cheapest", "openai:gpt-4o": "OpenAI's most capable here",
+         "openai:gpt-4-turbo": "OpenAI's fast turbo model", "google": "Google Gemini", "ollama": "runs on this computer"}
 KEY_ENV = {"anthropic": ("ANTHROPIC_API_KEY",), "google": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
            "openai": ("OPENAI_API_KEY",)}
 _google = {}  # key → (when, its models)
@@ -61,27 +68,58 @@ def _google_models(key):
     return seen[1]
 
 
-def choices(providers=PROVIDERS, claude=False):
-    """[{"id", "label", "provider", "sends_to"}] in the order to show them: online first, then this computer."""
-    out = []
+def about(model):
+    return ABOUT.get(model) or ABOUT.get(model.split(":", 1)[0], "")
+
+
+def choices(providers=PROVIDERS, claude=False, key=None, allows=None, paid_by="API key", default_claude=False):
+    """[{"id", "label", "provider", "sends_to", "about"}] in the order to show them: online first, then this computer.
+    An app that pays for its people says how: `key(provider)` for the key to use (else the person's own),
+    `allows(id)` for what their plan includes, `paid_by` for who the label says pays. `default_claude` adds
+    "claude:", Claude Code's own choice."""
+    out, key = [], key or api_key
 
     def add(provider, model, label):
-        out.append({"id": f"{provider}:{model}", "label": label, "provider": provider, "sends_to": MAKERS[provider]})
+        mid = f"{provider}:{model}"
+        if allows and provider not in ("claude", "ollama") and not allows(mid):
+            return
+        out.append({"id": mid, "label": label, "provider": provider, "sends_to": MAKERS[provider], "about": about(mid)})
 
     if "claude" in providers and claude:
+        if default_claude:
+            add("claude", "", "Default (your Claude login)")
         for model, label in CLAUDE.items():
             add("claude", model, f"{label} (your Claude login)")
     for provider, models in (("anthropic", ANTHROPIC), ("openai", OPENAI)):
-        if provider in providers and api_key(provider):
+        if provider in providers and key(provider):
             for model, label in models.items():
-                add(provider, model, f"{label} (API key)")
-    if "google" in providers and api_key("google"):
-        for model, label in _google_models(api_key("google")):
-            add("google", model, f"{label} (API key)")
+                add(provider, model, f"{label} ({paid_by})")
+    if "google" in providers and key("google"):
+        for model, label in _google_models(key("google")):
+            add("google", model, f"{label} ({paid_by})")
     if "ollama" in providers:
         for model in ollama.installed():
             add("ollama", model, ollama.short(f"ollama:{model}"))
     return out
+
+
+def normalize(model):
+    """A model id saved under an earlier name, as it's written now: "opus" → "claude:opus", "" → "claude:"
+    (Claude Code's own choice), "local:x" → "ollama:x"."""
+    if model in CLAUDE or not model:
+        return f"claude:{model}"
+    return f"ollama:{model[6:]}" if model.startswith("local:") else model
+
+
+def name(model):
+    """A model's name for the person, without asking any provider."""
+    provider, _, mid = normalize(model).partition(":")
+    if provider == "claude":
+        return f"{CLAUDE.get(mid, 'Default')} (your Claude login)"
+    if provider == "ollama":
+        return ollama.short(f"ollama:{mid}")
+    known = {**ANTHROPIC, **OPENAI, **{m: label for _, found in _google.values() for m, label in found}}
+    return f"{known.get(mid) or mid.replace('-', ' ').title()} (API key)"
 
 
 def pick(offered, chosen=None, preferred=()):
@@ -97,9 +135,10 @@ def pick(offered, chosen=None, preferred=()):
     return next((i for i in ids if i.startswith("ollama:")), ids[0] if ids else "")
 
 
-def provider(model):
-    """The adapter for an id (not for "claude:", which runs through the Claude Agent SDK)."""
+def provider(model, key=None):
+    """The adapter for an id (not for "claude:", which runs through the Claude Agent SDK). `key(provider)` as in
+    choices."""
     name, model_id = model.split(":", 1)
     if name == "ollama":
         return ollama.Ollama(model_id, think="low" if model_id.startswith("gpt-oss") else False)
-    return {"anthropic": loop.Anthropic, "google": loop.Google, "openai": loop.OpenAI}[name](model_id, api_key(name))
+    return {"anthropic": loop.Anthropic, "google": loop.Google, "openai": loop.OpenAI}[name](model_id, (key or api_key)(name))

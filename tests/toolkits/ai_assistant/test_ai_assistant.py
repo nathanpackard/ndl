@@ -16,7 +16,7 @@ from claude_agent_sdk import (AssistantMessage, PermissionResultAllow, RateLimit
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from server.toolkits.ai_assistant import Allowance, Assistant, ExtraTool, FilesPolicy, Memory, Records, Verdict, Watch, loop, plan_steps, router, team
+from server.toolkits.ai_assistant import Allowance, Assistant, ExtraTool, FilesPolicy, Memory, Records, Verdict, Watch, loop, models, plan_steps, router, team
 from server.toolkits.app_server import limits
 
 
@@ -373,6 +373,54 @@ class OtherModels(unittest.TestCase):
         self.assertEqual(only_local.choices(), [])
         self.assertIn("no AI to use", self.send(only_local, "hello")["events"][0]["text"])
 
+    def test_the_next_turn_still_has_what_the_tools_returned(self):
+        model = FakeModel([call("Read", file_path="a.md")], [said("Read it.")], [said("Cold.")])
+        a = self.assistant(model)
+        self.send(a, "read a.md")
+        self.send(a, "what did it say?")
+        sent = json.dumps(model.asked[-1][1])
+        self.assertIn("tool_result", sent)
+        self.assertIn("The cold day.", sent)
+        self.assertNotIn("loop", a.view("c1"))  # kept for the model, not sent to the page
+
+    def test_a_busy_provider_keeps_the_work_and_offers_to_try_again(self):
+        class Busy(FakeModel):
+            async def complete(self, system, messages, tools):
+                if len(self.asked) == 1:
+                    self.asked.append(None)
+                    raise loop.BusyError("its service is overloaded")
+                return await super().complete(system, messages, tools)
+
+        model = Busy([call("Read", file_path="a.md")], [said("Carried on.")])
+        a = self.assistant(model)
+        turn = self.send(a, "read a.md")
+        retry = next(e for e in turn["events"] if e["type"] == "retry")
+        self.assertIn("overloaded", retry["why"])
+        self.assertGreater(retry["at"], time.time() + 30)
+        self.send(a, retry["again"])
+        sent = json.dumps(model.asked[-1][1])
+        self.assertIn("The cold day.", sent)            # the work done before it stopped is still there
+        self.assertIn("stopped after 1 step", sent)
+
+    def test_a_daily_limit_says_to_choose_another_model_and_offers_no_retry(self):
+        class Spent(FakeModel):
+            async def complete(self, system, messages, tools):
+                raise loop.RateLimitError("the day's allowance is used up", daily=True)
+
+        turn = self.send(self.assistant(Spent()), "hello")
+        self.assertNotIn("retry", [e["type"] for e in turn["events"]])
+        self.assertIn("choose another model", turn["events"][-1]["text"])
+
+    def test_one_catalogue_reads_earlier_names_and_an_apps_own_payer(self):
+        self.assertEqual([models.normalize(m) for m in ("opus", "", "local:q:1", "openai:gpt-4o")],
+                         ["claude:opus", "claude:", "ollama:q:1", "openai:gpt-4o"])
+        self.assertEqual(models.name("sonnet"), "Sonnet (your Claude login)")
+        offered = models.choices(("anthropic",), key=lambda p: "plan-key", paid_by="Pro plan",
+                                 allows=lambda mid: "haiku" in mid)
+        self.assertEqual([(c["id"], c["label"]) for c in offered],
+                         [("anthropic:claude-haiku-4-5-20251001", "Haiku 4.5 (Pro plan)")])
+        self.assertTrue(offered[0]["about"])
+
     def test_an_edit_waits_for_approval_and_the_context_rules_and_prompt_are_told(self):
         model = FakeModel([call("Edit", file_path="a.md", old_string="cold", new_string="warm")], [said("Warmer now.")])
         a = self.assistant(model, news=lambda conv: ["MARK-NEWS"])
@@ -386,7 +434,8 @@ class OtherModels(unittest.TestCase):
             self.assertIn(mark, messages[-1]["content"])
         self.assertNotIn("Bash", tools)
         self.send(a, "again")
-        self.assertEqual([m["role"] for m in model.asked[-1][1]], ["user", "assistant", "user"])  # it's told what was said
+        self.assertEqual([m["role"] for m in model.asked[-1][1]],  # the whole exchange, tool call and result included
+                         ["user", "assistant", "user", "assistant", "user"])
 
     def test_a_declined_edit_changes_nothing_and_nothing_outside_is_read(self):
         model = FakeModel([call("Edit", file_path="a.md", old_string="cold", new_string="warm")],

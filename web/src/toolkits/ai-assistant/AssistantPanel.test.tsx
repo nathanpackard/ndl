@@ -298,6 +298,20 @@ describe("AssistantPanel", () => {
     expect(server.calls("PUT /api/assistant/helpers/{name}")[0].body).toEqual({ description: "Edits prose gently", tools: ["Read", "Glob"], skills: ["ghost"] });
   });
 
+  it("offers Try again after a provider was busy, and sends the same message", async () => {
+    const server = fakeServer({
+      "GET /api/assistant": () => overview(),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c8", title: "t", mode: "chat", busy: false, queue: [],
+        turns: [{ time: 1, text: "improve it", cost: 0, events: [{ type: "retry", why: "Opus: its service is overloaded", at: 0, again: "improve it" }] }] }),
+      "POST /api/assistant/conversations/{cid}/send": () => ({ state: "started", queue: [] }),
+      "GET /api/assistant/conversations/{cid}/stream": () => sse({ type: "done", cost: 0, error: false, queued: 0 }),
+    });
+    render(<AssistantPanel conversation="c8" />);
+    expect(await screen.findByText(/its service is overloaded/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(server.calls("POST /api/assistant/conversations/{cid}/send")[0].body.text).toBe("improve it");
+  });
+
   it("offers a model switch, a button for an app change, and keeps the chosen option highlighted", async () => {
     const said = "Next?\n```choices\nTighter (recommended)\nClearer\n```\n```model\nOpus\nThis needs careful rewriting.\n```\n```app-request\nMake the text bigger.\n```";
     const models = [{ id: "claude:sonnet", label: "Sonnet (your Claude login)", provider: "claude", sends_to: "Anthropic" },

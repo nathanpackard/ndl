@@ -59,6 +59,7 @@ if not AVAILABLE:  # the other models still work; their permissions are answered
         message: str = ""
         behavior: str = "deny"
 
+RETRIES = 3                    # times in a row a busy or limited provider is tried again by itself
 HISTORY_TURNS = 12             # how much of the conversation a model that keeps no session is told again
 MAX_STEPS = 20                 # tool calls in one turn
 # how to offer the person a choice: the panel shows the options as buttons
@@ -96,7 +97,7 @@ USER_CAN = {"their settings": "settings", "which model a conversation uses": "mo
 PROVIDERS_OF = {"on this computer": ("ollama",), "Claude login": ("claude",), "API keys": ("anthropic", "google", "openai")}
 QUEUE_LIST_THRESHOLD = 3       # more queued messages than this: suggest putting them on the backlog
 BACKGROUND_QUIET_SECONDS = 180  # after background agents finish, how long to wait for the follow-up
-RECORDED = ("text", "tool", "permission", "refused", "edited", "undo", "error", "limit", "note", "steps", "question")
+RECORDED = ("text", "tool", "permission", "refused", "edited", "undo", "error", "limit", "note", "steps", "question", "retry")
 CARRY_ON_TEXT = "The limit has reset: carry on where you left off."
 # how it reports after it has changed something (`Assistant(report_style=True)`, or your own words)
 REPORT_STYLE = """After you change something, end your reply with three short parts in plain words: **What changed**, \
@@ -335,6 +336,7 @@ class Conversation:
         self.lock = asyncio.Lock()
         self.task = None
         self.changed = []          # files edited in this turn (for the app's validate step)
+        self.retry, self.failures = None, 0   # a message to send again, and how often in a row that's happened
         self.carry = None          # the task that carries on after a limit resets
 
     @property
@@ -461,6 +463,13 @@ class Conversation:
     def _maybe_carry_on(self):
         """`carry_on`: a limit stopped the turn and said when it resets, so carry on by itself then."""
         a = self.assistant
+        if self.retry:
+            (at, text), self.retry = self.retry, None
+            self.failures += 1
+            if a.carries_on() and not self.record["queue"] and self.failures <= RETRIES:
+                self.emit({"type": "note", "text": "It will try again by itself."})
+                self.carry = asyncio.get_running_loop().create_task(self._try_again(max(0.0, at - time.time()), text))
+            return
         state = a.limit.state
         if not (a.carries_on() and state["state"] == "limited" and state["resets_at"]) or self.record["queue"]:
             return
@@ -474,6 +483,12 @@ class Conversation:
         if not self.busy:
             if self.assistant.limit.view()["state"] != "limited":  # (view() clears a reset that has passed)
                 self.start(CARRY_ON_TEXT, {"shown": "Carrying on (the limit has reset)"})
+
+    async def _try_again(self, wait, text):
+        await asyncio.sleep(wait)
+        self.carry = None
+        if not self.busy:
+            self.start(text, {"shown": "Trying again"})
 
     async def _after_turn(self):
         """The app's after_turn hook: it may add notes, or ask for one more round (the person isn't told the turn
@@ -626,11 +641,54 @@ class Conversation:
                 out += [{"role": "user", "content": t["text"]}, {"role": "assistant", "content": said}]
         return out
 
+    def _messages(self, provider_name):
+        """What a model that keeps no session of its own is sent from before: the whole exchange, tool results
+        included, when the last turn was the same provider's; else (another model since) what was said."""
+        kept = self.record.get("loop") or {}
+        if kept.get("provider") == provider_name and kept.get("turns") == len(self.record["turns"]) - 1:
+            return json.loads(json.dumps(kept["messages"]))
+        return self.history()
+
+    def _keep_messages(self, provider_name, messages):
+        """Keep the exchange for the next turn: recent, with tool results cut short, and never ending on a call
+        that got no result (a Stop partway), which every provider refuses."""
+        while messages and messages[-1]["role"] == "assistant" and not isinstance(messages[-1]["content"], str) \
+                and any(b.get("type") == "tool_use" for b in messages[-1]["content"]):
+            messages.pop()
+        loop.trim(messages)
+        loop.shrink(messages, recent=0)
+        self.record["loop"] = {"provider": provider_name, "turns": len(self.record["turns"]), "messages": messages}
+
+    def _stopped_partway(self, turn, text, model, e, steps):
+        """A model's provider (or the app's limit) stopped the turn: say what that means, keep what was done, and
+        offer to send it again when waiting will help."""
+        a = self.assistant
+        name = next((c["label"] for c in a.choices() if c["id"] == model), model)
+        if steps:
+            self.notes.append(f"[Your last turn stopped after {steps} step{'' if steps == 1 else 's'} because "
+                              f"{name} failed. What you had done is kept. Carry on from there if asked.]")
+        resets = getattr(e, "resets_at", None)  # an app's own limit (before_request) says when it lifts
+        if isinstance(e, loop.RateLimitError) and e.daily:
+            self.emit({"type": "error", "text": f"{name}: {e}. What was done is kept; choose another model to carry "
+                                                "on now, or come back once it resets."})
+            return
+        if resets:
+            why, at = str(e), resets
+        elif isinstance(e, (loop.RateLimitError, loop.BusyError)):
+            why, at = f"{name}: {e}", time.time() + max(60, getattr(e, "wait", None) or 0)
+        else:
+            self.emit({"type": "error", "text": str(e) or type(e).__name__})
+            return
+        again = CARRY_ON_TEXT if steps else turn["text"]
+        self.retry = (at, CARRY_ON_TEXT if steps else text)
+        self.emit({"type": "retry", "why": why, "at": at, "again": again})
+
     async def _other_turn(self, turn, text, model):
         """A turn with an API or local model: Bugalug's own loop, the same gate for every tool call, the same events."""
         a = self.assistant
         root = Path(a.workdir())
-        usage, edited = {}, []
+        usage, edited, steps = {}, [], []
+        provider_name, messages = model.split(":", 1)[0], None
 
         async def gate(name, inp, ctx):
             result = await self.can_use_tool(name, inp, SimpleNamespace(agent_id=None, tool_use_id=None))
@@ -642,6 +700,7 @@ class Conversation:
             if kind == "text":
                 self.emit({"type": "text", "text": data})
             elif kind == "tool":
+                steps.append(data[0])
                 self.emit({"type": "tool", "tool": data[0], "text": a.describe(data[0], data[1]), "sub": False})
             elif kind == "notice":
                 self.emit({"type": "note", "text": data})
@@ -661,7 +720,9 @@ class Conversation:
                                *([self.context] if self.context else []), text])
         answer = lambda name, inp: self._team_call(crew, provider, root, gate, tools, name, inp)
         self.notes.clear()
-        messages = [*self.history(), {"role": "user", "content": message}]
+        before = self._messages(provider_name)
+        messages = [*before, {"role": "user", "content": message}]
+        failed = False
         try:
             provider = a.provider_factory(model)
             if hasattr(provider, "on_text"):
@@ -679,9 +740,14 @@ class Conversation:
                 raise
             self.emit({"type": "note", "text": "Stopped."})
         except Exception as e:
-            self.emit({"type": "error", "text": str(e) or type(e).__name__})
+            failed = True
+            self._stopped_partway(turn, text, model, e, len(steps))
+        else:
+            self.failures = 0
         finally:
             self.running, self.interrupted = None, False
+            if not failed or steps:  # (a message nothing came of isn't part of the conversation: it's sent again)
+                self._keep_messages(provider_name, messages)
         for file in edited:
             self.emit({"type": "edited", "file": file, "ok": True})
         turn["tokens"] = (usage or {}).get("input_tokens", 0) + (usage or {}).get("output_tokens", 0)
@@ -903,7 +969,8 @@ class Assistant:
                  describe=None, setting_sources=("project",), disallowed=("NotebookEdit",), client_factory=None,
                  usage_log: Optional[Callable[[], Path]] = None, preferred=(), providers=models.PROVIDERS,
                  provider_factory=None, news=None, features=FEATURES, extra_tools=(), memory=None, trace=None,
-                 on_edit=None, after_turn=None, before_request=None, on_usage=None, guard_secrets=True,
+                 on_edit=None, after_turn=None, before_request=None, on_usage=None, model_key=None, model_allows=None,
+                 paid_by="API key", guard_secrets=True,
                  secret_patterns=(), report_style=False, carry_on=False, allowance=None, place=None,
                  watch=None, validate=None, suggest_models=False, app_requests=False,
                  name_note=False, settings=None, claude_login=False, feedback=False, documents=None, learn_note=""):
@@ -951,7 +1018,8 @@ class Assistant:
         self.preferred, self.providers = tuple(preferred), tuple(providers)
         self._hold_to_answers(self.chosen)
         self._learn_mode(policy)
-        self.provider_factory = provider_factory or models.provider
+        self.model_key, self.model_allows, self.paid_by = model_key, model_allows, paid_by
+        self.provider_factory = provider_factory or (lambda m: models.provider(m, model_key))
         self.usage_log = usage_log or (lambda: bugalug_home() / "usage.jsonl")
         self.limit = Limit(lambda: self.name)
         self.conversations = {}
@@ -1130,7 +1198,7 @@ class Assistant:
     def choices(self):
         """The models this person can use in this app now."""
         claude = bool(self.client_factory) or (AVAILABLE and (self.claude_login or models.owner_login()))
-        offered = models.choices(self.providers, claude)
+        offered = models.choices(self.providers, claude, self.model_key, self.model_allows, self.paid_by)
         only = [p.strip() for p in str(self.chosen.get("models_offered") or "").split(",") if p.strip()]  # the creator's allow-list
         return [m for m in offered if any(m["id"].startswith(p) for p in only)] if only else offered
 
@@ -1170,6 +1238,7 @@ class Assistant:
                 if ev["type"] == "permission":
                     ev["undoable"] = ev.get("id") in self.edits
                     ev.pop("input", None)
+        rec.pop("loop", None)  # what's kept for the model, not for the page
         rec["busy"] = bool(conv and conv.busy)
         return rec
 

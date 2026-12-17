@@ -943,6 +943,12 @@ export interface components {
         };
         /** Model */
         Model: {
+            /**
+             * About
+             * @description what it's good for, in a line
+             * @default
+             */
+            about: string;
             /** Id */
             id: string;
             /** Label */
