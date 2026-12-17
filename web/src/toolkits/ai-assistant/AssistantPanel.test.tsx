@@ -345,6 +345,14 @@ describe("AssistantPanel", () => {
     expect(server.unknown).toEqual([]);
   });
 
+  it("shows an app's own settings as tabs beside the assistant's", async () => {
+    fakeServer({ "GET /api/assistant": () => ({ ...overview(), settings: false }) });
+    render(<AssistantPanel settingsSections={[{ id: "plan", label: "Plan & keys", content: <button>Your plan</button> }]} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Plan & keys" }));
+    expect(screen.getByRole("button", { name: "Your plan" })).toBeTruthy();
+  });
+
   it("shows the settings (⚙) and saves what the person changes", async () => {
     const got = { categories: { small: "Small fixes", rewrite: "Rewriting" }, uses: { chat: "Conversations" },
       interactive: { small: "do", rewrite: "ask" }, unattended: { small: "do", rewrite: "never" }, models: {},

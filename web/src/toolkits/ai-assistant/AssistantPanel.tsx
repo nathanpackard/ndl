@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Action, instructions, parseBlocks, parseChoices, parseReply } from "./actions";
-import { History, isLearning, learnFrom, QuestionCard, SettingsScreen } from "./extras";
+import { History, isLearning, learnFrom, QuestionCard, SettingsScreen, type SettingsSection } from "./extras";
 import { type AssistantEvent, assistantClient, type ConversationView, follow, type Model, type Overview, problem, type QueueItem } from "./client";
 import { Markdown } from "./markdown";
 import "./assistant.css";
@@ -40,6 +40,8 @@ export interface AssistantPanelProps {
   slots?: (slots: { headerEnd: HTMLElement; belowHeader: HTMLElement }) => void;
   /** The host's own card for an event it adds to a turn (return nothing to leave the event to the panel). */
   renderEvent?: (event: Record<string, unknown>) => React.ReactNode;
+  /** The app's own tabs on the settings screen (⚙), after the assistant's. */
+  settingsSections?: SettingsSection[];
   /** A link in an answer to one of the app's documents (`docs/x.md`) was pressed. Without this it isn't a link. */
   onDocument?: (path: string) => void;
 }
@@ -71,7 +73,7 @@ const kept = {
   },
 };
 
-export function AssistantPanel({ conversation, mode, onConversation, onEdited, placeholder, contextId, context, actions = [], suggestions = [], afterReply, onStatus, command, prefill, onDictate, slots, onLearning, renderEvent, onDocument }: AssistantPanelProps) {
+export function AssistantPanel({ conversation, mode, onConversation, onEdited, placeholder, contextId, context, actions = [], suggestions = [], afterReply, onStatus, command, prefill, onDictate, slots, onLearning, renderEvent, onDocument, settingsSections }: AssistantPanelProps) {
   const api = useMemo(() => assistantClient(contextId), [contextId]);
   const modelKey = "ai-model", lastKey = `ai-conversation:${contextId ?? ""}`;
   const [model, setModel] = useState(() => kept.get(modelKey));
@@ -355,7 +357,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
             {group("On this computer (free)", offered.filter((m) => !m.sends_to))}
           </select>
         )}
-        {info && (can.settings || can.model || can.told || can.team || can.rules) && (
+        {info && (can.settings || can.model || can.told || can.team || can.rules || !!settingsSections?.length) && (
           <button className="ai-link ai-gear" aria-label="Settings" title={`Settings: ${name}, its helpers and skills, its guidance, what it's sent`} aria-pressed={view === "settings"}
             onClick={() => { if (view === "settings") refresh(); show("settings"); }}>
             ⚙
@@ -366,7 +368,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
       <div ref={belowHeader} className="ai-below-header" />
       {current?.sends_to && <p className="ai-muted ai-small">What you discuss here is sent to {current.sends_to}.</p>}
       {view === "settings" && info && (
-        <SettingsScreen api={api} info={info} looking={context?.() ?? ""} actions={actions} onClose={() => { refresh(); setView(""); }} onChanged={refresh}
+        <SettingsScreen api={api} info={info} looking={context?.() ?? ""} actions={actions} sections={settingsSections} onClose={() => { refresh(); setView(""); }} onChanged={refresh}
           onAsk={(text) => setDraft(text)} />
       )}
       {info && !info.available && <p className="ai-banner">The assistant can't start here (its AI isn't set up).</p>}

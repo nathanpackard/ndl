@@ -577,13 +577,15 @@ export function TeamView({ api, team, name, onTeam, onAsk }: { api: Api; team: T
   );
 }
 
-type Tab = "assistant" | "helpers" | "guidance" | "sent";
 
 /** ⚙ Everything that isn't the conversation, in one place, in tabs: the assistant itself, its helpers and skills, its guidance, what's sent. */
-export function SettingsScreen({ api, info, looking, actions, onClose, onChanged, onAsk }: {
-  api: Api; info: Overview; looking: string; actions: Action[]; onClose: () => void; onChanged: () => void; onAsk: (text: string) => void;
+/** A settings tab of the app's own, shown after the assistant's: what only this app has to set. */
+export type SettingsSection = { id: string; label: string; content: React.ReactNode };
+
+export function SettingsScreen({ api, info, looking, actions, sections = [], onClose, onChanged, onAsk }: {
+  api: Api; info: Overview; looking: string; actions: Action[]; sections?: SettingsSection[]; onClose: () => void; onChanged: () => void; onAsk: (text: string) => void;
 }) {
-  const [tab, setTab] = useState<Tab>("assistant");
+  const [tab, setTab] = useState<string>("assistant");
   const [team, setTeam] = useState<Team | null>(null);
   const name = info.name;
   const loadTeam = useCallback(async () => {
@@ -594,11 +596,12 @@ export function SettingsScreen({ api, info, looking, actions, onClose, onChanged
     if (tab === "helpers" && (info.guidance || info.team)) loadTeam();
   }, [tab, info.guidance, info.team, loadTeam]);
   const can = info.can ?? { settings: true, model: true, told: true, team: true, rules: true, conversations: true };
-  const tabs: [Tab, string, boolean][] = [   // only what the creator left open to the person
+  const tabs: [string, string, boolean][] = [   // only what the creator left open to the person
     ["assistant", name, !!info.settings && can.settings],
     ["helpers", "Team", (!!info.guidance || !!info.team) && can.team],
     ["guidance", "Guidance", !!info.guidance && can.rules],
     ["sent", "What’s sent", can.told || can.settings],
+    ...sections.map((x): [string, string, boolean] => [`app:${x.id}`, x.label, true]),
   ];
   const shown = tabs.filter(([, , on]) => on);
   const active = shown.find(([t]) => t === tab) ? tab : shown[0]?.[0];
@@ -626,6 +629,7 @@ export function SettingsScreen({ api, info, looking, actions, onClose, onChanged
           )}
         </>
       )}
+      {sections.map((x) => active === `app:${x.id}` && <div key={x.id} className="ai-banner ai-pane">{x.content}</div>)}
       {active === "guidance" && <Guidance api={api} only={["rules"]} canChange={info.can?.rules ?? true} onAsk={() => {}} />}
       {active === "sent" && <Sent api={api} looking={looking} actions={actions} carries={info.told ?? { context: true, news: true, actions: true }} guidance={!!info.guidance} canChange={!!info.settings} open={info.told_open ?? {}} onChanged={onChanged} />}
     </div>

@@ -10,7 +10,7 @@
 .ai-banner { margin: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--ai-line); background: var(--ai-card); }
 .ai-limited, .ai-auth { border-color: #b3261e; }
 .ai-warning { border-color: #c77700; }
-.ai-transcript { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-right: 4px; }
+.ai-transcript { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-right: 4px; overflow-wrap: anywhere; min-width: 0; }
 .ai-turn { display: flex; flex-direction: column; gap: 6px; }
 .ai-you { align-self: flex-end; max-width: 85%; white-space: pre-wrap; background: var(--ai-card); border: 1px solid var(--ai-line); border-radius: 12px 12px 2px 12px; padding: 6px 10px; }
 .ai-text > * { margin: 0 0 8px; }
