@@ -1,7 +1,9 @@
 """pieces.py: a Markdown document changed one piece at a time, never breaking the rest."""
+import tempfile
+from pathlib import Path
 import unittest
 
-from server.toolkits.ai_assistant import pieces as blocks
+from server.toolkits.ai_assistant import pieces as blocks, team
 
 DOC = """---
 name: writer
@@ -110,6 +112,20 @@ class Change(unittest.TestCase):
     def test_an_empty_document(self):
         self.assertEqual(apply("", "add", -1, new="Hello."), "Hello.\n")
         self.assertEqual(apply("", "add", -1, new="Hello.", kind="item"), "- Hello.\n")
+
+
+class Renaming(unittest.TestCase):
+    def test_a_helper_takes_a_new_name_and_remembers_the_old_one(self):
+        with tempfile.TemporaryDirectory() as folder:
+            team.save(folder, "agent", "editor", "---\nname: editor\ndescription: Checks the writing carefully.\n---\n\nRead it twice.\n")
+            team.save(folder, "agent", "other", "---\nname: other\ndescription: Another helper altogether.\n---\n\nx\n")
+            for bad in ("other", "../up", ""):
+                with self.assertRaises(ValueError):
+                    team.rename_helper(folder, "editor", bad)
+            team.rename_helper(folder, "editor", "proofreader")
+            self.assertEqual(sorted(x["name"] for x in team.load(folder)["agents"]), ["other", "proofreader"])
+            self.assertEqual(team.formerly(folder, "proofreader"), ["editor"])
+            self.assertIn("Read it twice.", (Path(folder) / ".claude/agents/proofreader.md").read_text())
 
 if __name__ == "__main__":
     unittest.main()

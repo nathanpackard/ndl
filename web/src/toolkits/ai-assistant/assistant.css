@@ -165,3 +165,11 @@
 .ai-settingsscreen .ai-tabs .ai-close { position: absolute; top: 2px; right: 0; }
 .ai-settingsscreen { container-type: inline-size; }
 @container (max-width: 330px) { .ai-tabs { column-gap: 0; } .ai-settingsscreen .ai-tabs .ai-tab { font-size: 0.8em; padding: 4px 3px; } }
+
+/* what it may change: one row per kind, talking and working alone side by side */
+.ai-may { width: 100%; border-collapse: collapse; font-size: 0.9em; }
+.ai-may th, .ai-may td { padding: 5px 4px; border-bottom: 1px solid var(--ai-line); text-align: left; vertical-align: middle; }
+.ai-may thead th { font-size: 0.85em; font-weight: normal; opacity: 0.75; }
+.ai-may tbody th { font-weight: normal; }
+.ai-may td { width: 1%; }
+.ai-settings .ai-row:has(> .ai-primary) { position: sticky; bottom: 0; background: var(--surface, var(--card, var(--bg, Canvas))); padding: 6px 0; }

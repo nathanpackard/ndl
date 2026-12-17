@@ -526,6 +526,11 @@ export interface components {
             };
             /** Offered */
             offered: components["schemas"]["Model"][];
+            /**
+             * Hidden
+             * @description settings that mean nothing for this assistant: not shown
+             */
+            hidden: string[];
         };
         /** AiSettingsChange */
         AiSettingsChange: {
@@ -816,6 +821,11 @@ export interface components {
         };
         /** HelperChange */
         HelperChange: {
+            /**
+             * Name
+             * @description a new name for it (null: keep the one it has)
+             */
+            name?: string | null;
             /** Description */
             description: string;
             /**
@@ -1071,6 +1081,11 @@ export interface components {
              * @default false
              */
             cost: boolean;
+            /**
+             * Account Url
+             * @description where the person adds their AI keys, when the app runs on Bugalug
+             */
+            account_url: string | null;
         };
         /** Piece */
         Piece: {

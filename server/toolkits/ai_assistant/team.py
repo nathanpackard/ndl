@@ -14,7 +14,7 @@ from pathlib import Path
 
 LIMIT = 30_000  # characters of one file given to a model
 # The header fields of a helper file that Claude Code itself reads; any other does nothing (Health says so).
-AGENT_FIELDS = {"name", "description", "tools", "disallowedTools", "model", "permissionMode", "mcpServers", "hooks", "maxTurns",
+AGENT_FIELDS = {"formerly", "name", "description", "tools", "disallowedTools", "model", "permissionMode", "mcpServers", "hooks", "maxTurns",
                 "autoCompactWindow", "skills", "initialPrompt", "memory", "effort", "background", "color", "isolation", "omitClaudeMd"}
 
 
@@ -400,6 +400,31 @@ def _field(head, key):
                 j += 1
             return i, j
     return None
+
+
+def formerly(root, name):
+    """The names a helper had before (kept in its header, so what it was asked under them still counts)."""
+    path = _path(root, "agent", name)
+    head = path.read_text(encoding="utf-8").split("\n---", 1)[0] if path.is_file() else ""
+    line = next((l for l in head.split("\n") if l.startswith("formerly:")), "")
+    return [n.strip() for n in line.split(":", 1)[-1].split(",") if n.strip()]
+
+
+def rename_helper(root, old, new):
+    """Give a helper another name: its file and its header's `name:`, everything else kept."""
+    source, target = _path(root, "agent", old), _path(root, "agent", new)
+    if not source.is_file():
+        raise ValueError("That helper isn't there any more.")
+    if target.exists() and not target.samefile(source):
+        raise ValueError(f"There's already a helper called {new}.")
+    lines = source.read_text(encoding="utf-8").split("\n")
+    end = next((i for i, l in enumerate(lines[1:], 1) if l.strip() == "---"), None) if lines[0].strip() == "---" else None
+    if end is None:
+        raise ValueError("This helper's settings couldn't be read: its file has no header.")
+    was = [n for n in [*formerly(root, old), old] if n != new]
+    head = [l for l in lines[1:end] if not l.startswith(("name:", "formerly:"))]
+    source.write_text("\n".join([lines[0], f"name: {new}", *head, f"formerly: {', '.join(was)}", *lines[end:]]), encoding="utf-8")
+    source.rename(target)
 
 
 def set_helper(root, name, description, tools, skills):

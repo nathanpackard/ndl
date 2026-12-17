@@ -345,6 +345,26 @@ describe("AssistantPanel", () => {
     expect(server.unknown).toEqual([]);
   });
 
+  it("leaves out what means nothing for this assistant", async () => {
+    const got = { categories: {}, uses: { chat: "Changing the app" }, interactive: {}, unattended: {}, models: {}, suggest_models: false, auto_continue: false,
+      ask_first: false, max_per_run: 1, budget_per_task: 1, told: {}, offered: [], hidden: ["approvals", "suggest_models", "auto_continue", "ask_first", "max_per_run", "budget_per_task"] };
+    fakeServer({ "GET /api/assistant": () => ({ ...overview(), settings: true, told: {} }), "GET /api/assistant/settings": () => got });
+    render(<AssistantPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    expect(await screen.findByLabelText("Model for Changing the app")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByLabelText(/Tasks per run/)).toBeNull();
+    expect(screen.queryByRole("tab", { name: "What’s sent" })).toBeNull();
+  });
+
+  it("says where the AI comes from and sends the person to Bugalug to add a key", async () => {
+    fakeServer({ "GET /api/assistant": () => ({ ...overview(), account_url: "http://bugalug.test/#keys" }) });
+    render(<AssistantPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    await userEvent.click(screen.getByRole("tab", { name: "AI account" }));
+    expect(screen.getByRole("link", { name: /Add or change your AI keys/ }).getAttribute("href")).toBe("http://bugalug.test/#keys");
+  });
+
   it("shows an app's own settings as tabs beside the assistant's", async () => {
     fakeServer({ "GET /api/assistant": () => ({ ...overview(), settings: false }) });
     render(<AssistantPanel settingsSections={[{ id: "plan", label: "Plan & keys", content: <button>Your plan</button> }]} />);
@@ -431,7 +451,7 @@ describe("AssistantPanel", () => {
     for (const gone of ["Guidance", "Team", "What it’s told"]) expect(screen.queryByRole("button", { name: gone })).toBeNull();  // not in the way
     await userEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect((await screen.findAllByRole("tab")).map((t) => t.textContent)).toEqual(["Chef", "Team", "Guidance", "What’s sent"]);
-    expect(await screen.findByText("In conversations")).toBeTruthy();  // the assistant's own tab first
+    expect(await screen.findByRole("columnheader", { name: "While we talk" })).toBeTruthy();  // the assistant's own tab first
     await userEvent.click(screen.getByRole("tab", { name: "Guidance" }));
     expect(await screen.findByRole("button", { name: "CLAUDE" })).toBeTruthy();
     await userEvent.click(screen.getByRole("tab", { name: "Team" }));

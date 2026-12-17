@@ -310,8 +310,8 @@ export const learnFrom = (cid: string, title: string) => `[Learn from conversati
 export const isLearning = (turns: ConversationView["turns"]) => !!turns[0]?.text.startsWith("[Learn from conversation");
 
 type Settings = components["schemas"]["AiSettings"];
-const WHEN = { ask: "ask me (approval card)", do: "apply without asking" };
-const ALONE = { do: "do it, I'll review after", ask: "ask me first (hold it for review)", never: "never" };
+const WHEN = { ask: "Ask", do: "Do" };
+const ALONE = { do: "Do", ask: "Hold", never: "Never" };
 
 /** ⚙ What the assistant may do on its own, which model does what, and the rest: the same in every app. */
 export function AiSettings({ api, name, onSaved }: { api: Api; name: string; onSaved?: () => void }) {
@@ -322,20 +322,15 @@ export function AiSettings({ api, name, onSaved }: { api: Api; name: string; onS
   }, [api]);
   if (!s) return <p className="ai-banner ai-muted">Loading the settings…</p>;
   const set = (patch: Partial<Settings>) => { setS({ ...s, ...patch }); setSaved(""); };
-  const group = (key: "interactive" | "unattended", options: Record<string, string>) => (
-    <div className="ai-cats">
-      {Object.entries(s.categories).map(([k, label]) => (
-        <label key={k} className="ai-cat">
-          <span>{label}</span>
-          <select aria-label={`${key === "interactive" ? "While talking" : "Working alone"}: ${label}`} value={s[key][k]}
-            onChange={(e) => set({ [key]: { ...s[key], [k]: e.target.value } })}>
-            {Object.entries(options).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-          </select>
-        </label>
-      ))}
-    </div>
+  const choose = (key: "interactive" | "unattended", k: string, label: string, options: Record<string, string>) => (
+    <select aria-label={`${key === "interactive" ? "While talking" : "Working alone"}: ${label}`} value={s[key][k]}
+      onChange={(e) => set({ [key]: { ...s[key], [k]: e.target.value } })}>
+      {Object.entries(options).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+    </select>
   );
-  const flag = (k: "suggest_models" | "auto_continue" | "ask_first", text: string) => (
+  const shows = (k: string) => !s.hidden?.includes(k);
+  const approvals = shows("approvals");   // (an assistant that saves and offers Undo has none to decide)
+  const flag = (k: "suggest_models" | "auto_continue" | "ask_first", text: string) => shows(k) && (
     <label className="ai-check"><input type="checkbox" checked={s[k]} onChange={(e) => set({ [k]: e.target.checked })} /> {text}</label>
   );
   const save = async () => {
@@ -346,17 +341,27 @@ export function AiSettings({ api, name, onSaved }: { api: Api; name: string; onS
   };
   return (
     <div className="ai-banner ai-pane ai-settings" aria-label="Settings">
-      <strong>In conversations</strong>
-      <p className="ai-muted ai-small">Which changes {name} may make without an approval card while you talk. They're still shown (with Undo) and logged.</p>
-      {group("interactive", WHEN)}
-      <strong>Working alone</strong>
-      <p className="ai-muted ai-small">What {name} may do on its own. “Ask me first” holds a change for your review instead of applying it.</p>
-      {group("unattended", ALONE)}
+      {approvals && (<>
+      <strong>What {name} may change</strong>
+      <p className="ai-muted ai-small"><b>Ask</b>: you get an approval card. <b>Do</b>: it's applied, with Undo. <b>Hold</b>: kept for your review. <b>Never</b>: not done.</p>
+      <table className="ai-may">
+        <thead><tr><th scope="col">Kind of change</th><th scope="col">While we talk</th><th scope="col">On its own</th></tr></thead>
+        <tbody>
+          {Object.entries(s.categories).map(([k, label]) => (
+            <tr key={k}>
+              <th scope="row">{label}</th>
+              <td>{choose("interactive", k, label, WHEN)}</td>
+              <td>{choose("unattended", k, label, ALONE)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      </>)}
       {flag("ask_first", "Ask its questions up front, before starting")}
       {flag("auto_continue", "After a usage limit, wait for the reset and carry on")}
-      <label>Tasks per run <input type="number" min={1} max={50} value={s.max_per_run} onChange={(e) => set({ max_per_run: Number(e.target.value) })} /></label>
-      <label title="Measured in dollars at API rates. On a plan it isn't a charge: it counts against the plan's usage limits.">
-        Usage cap per task (≈ $ at API rates) <input type="number" min={0.25} max={50} step={0.25} value={s.budget_per_task} onChange={(e) => set({ budget_per_task: Number(e.target.value) })} /></label>
+      {shows("max_per_run") && <label>Tasks per run <input type="number" min={1} max={50} value={s.max_per_run} onChange={(e) => set({ max_per_run: Number(e.target.value) })} /></label>}
+      {shows("budget_per_task") && <label title="Measured in dollars at API rates. On a plan it isn't a charge: it counts against the plan's usage limits.">
+        Usage cap per task (≈ $ at API rates) <input type="number" min={0.25} max={50} step={0.25} value={s.budget_per_task} onChange={(e) => set({ budget_per_task: Number(e.target.value) })} /></label>}
       {Object.keys(s.uses).length > 0 && (
         <>
           <strong>Default models</strong>
@@ -467,6 +472,7 @@ export function TeamGraph({ team, name }: { team: Team; name: string }) {
 /** A helper's description, the tools it may use and the skills it uses, from a form (never its raw file). */
 function HelperForm({ api, helper, skills, connections, canConnect, onSaved, onCancel }: { api: Api; helper: Team["agents"][number]; skills: string[];
                        connections: Team["connections"]; canConnect: boolean; onSaved: (team: Team, stay?: boolean) => void; onCancel: () => void }) {
+  const [called, setCalled] = useState(helper.name);
   const [description, setDescription] = useState(helper.description);
   const [every, setEvery] = useState(!helper.tools.length);
   const [tools, setTools] = useState(helper.tools.filter((t) => TOOL_NAMES.includes(t)));
@@ -479,13 +485,14 @@ function HelperForm({ api, helper, skills, connections, canConnect, onSaved, onC
   const flip = (list: string[], set: (x: string[]) => void, item: string) => set(list.includes(item) ? list.filter((x) => x !== item) : [...list, item]);
   const save = async () => {
     const { data, error } = await api.PUT("/api/assistant/helpers/{name}", { params: { path: { name: helper.name } },
-      body: { description, tools: every ? null : tools, skills: used } });
+      body: { ...(called.trim() !== helper.name && { name: called.trim() }), description, tools: every ? null : tools, skills: used } });
     if (data) onSaved(data);
     else setError(problem(error));
   };
   return (
     <div className="ai-pane" aria-label={`Settings of ${helper.name}`}>
       <strong>{helper.name}</strong>
+      <label>Name<input value={called} onChange={(e) => setCalled(e.target.value)} /></label>
       <label>What it is for<textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} /></label>
       <fieldset>
         <legend>Tools</legend>
@@ -579,6 +586,19 @@ export function TeamView({ api, team, name, onTeam, onAsk }: { api: Api; team: T
 
 
 /** ⚙ Everything that isn't the conversation, in one place, in tabs: the assistant itself, its helpers and skills, its guidance, what's sent. */
+/** Where the AI comes from, what's been used, and the way to add a key (on Bugalug's page: keys aren't typed into apps). */
+function Account({ info }: { info: Overview }) {
+  const from = [...new Set((info.models ?? []).map((m) => m.sends_to || "this computer"))];
+  return (
+    <div className="ai-banner ai-pane" aria-label="AI account">
+      <p>{from.length ? `${info.name} can use models from: ${from.join(", ")}.` : "No AI is connected yet."}</p>
+      {info.allowance && <p className="ai-muted ai-small">Used today: ${info.allowance.spent.toFixed(2)} of ${info.allowance.limit.toFixed(2)}.</p>}
+      <p><a href={info.account_url ?? ""} target="_blank" rel="noopener">Add or change your AI keys ↗</a></p>
+      <p className="ai-muted ai-small">Keys are added in Bugalug and serve all your apps. You don't type them into an app.</p>
+    </div>
+  );
+}
+
 /** A settings tab of the app's own, shown after the assistant's: what only this app has to set. */
 export type SettingsSection = { id: string; label: string; content: React.ReactNode };
 
@@ -600,7 +620,8 @@ export function SettingsScreen({ api, info, looking, actions, sections = [], onC
     ["assistant", name, !!info.settings && can.settings],
     ["helpers", "Team", (!!info.guidance || !!info.team) && can.team],
     ["guidance", "Guidance", !!info.guidance && can.rules],
-    ["sent", "What’s sent", can.told || can.settings],
+    ["sent", "What’s sent", (can.told || can.settings) && Object.keys(info.told ?? { context: true }).length > 0],
+    ["account", "AI account", !!info.account_url],
     ...sections.map((x): [string, string, boolean] => [`app:${x.id}`, x.label, true]),
   ];
   const shown = tabs.filter(([, , on]) => on);
@@ -629,6 +650,7 @@ export function SettingsScreen({ api, info, looking, actions, sections = [], onC
           )}
         </>
       )}
+      {active === "account" && <Account info={info} />}
       {sections.map((x) => active === `app:${x.id}` && <div key={x.id} className="ai-banner ai-pane">{x.content}</div>)}
       {active === "guidance" && <Guidance api={api} only={["rules"]} canChange={info.can?.rules ?? true} onAsk={() => {}} />}
       {active === "sent" && <Sent api={api} looking={looking} actions={actions} carries={info.told ?? { context: true, news: true, actions: true }} guidance={!!info.guidance} canChange={!!info.settings} open={info.told_open ?? {}} onChanged={onChanged} />}

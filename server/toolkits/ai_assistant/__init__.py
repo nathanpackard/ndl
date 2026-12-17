@@ -20,6 +20,7 @@ a message, follow the reply as it streams, approve or decline each proposed edit
 import asyncio
 import json
 import os
+from urllib.parse import urlsplit
 from typing import Any, Callable, Literal, Optional, Union
 from urllib.parse import unquote, urlsplit
 
@@ -172,6 +173,7 @@ class SkillChecked(Reply):
 
 
 class HelperChange(BaseModel):
+    name: Optional[str] = Field(None, description="a new name for it (null: keep the one it has)")
     description: str
     tools: Optional[list[str]] = Field(None, description="which tools it may use (null: every tool)")
     skills: list[str] = Field(default_factory=list)
@@ -211,6 +213,7 @@ class AiSettings(Reply):
     budget_per_task: float = Field(description="dollars at API rates one task may use when working alone")
     told: dict[str, bool] = Field(default_factory=dict, description="what each message carries: context (what they're looking at), news (what changed since), actions (what it may suggest)")
     offered: list[Model]
+    hidden: list[str] = Field(default_factory=list, description="settings that mean nothing for this assistant: not shown")
 
 
 class AiSettingsChange(BaseModel):
@@ -264,6 +267,7 @@ class Overview(Reply):
     allowance: Optional[Meter] = Field(None, description="the usage meter, when the app sets an allowance")
     conversations: list[ConversationSummary]
     cost: bool = Field(False, description="show what each turn cost (the creator decides)")
+    account_url: Optional[str] = Field(None, description="where the person adds their AI keys, when the app runs on Bugalug")
 
 
 class QueueItem(Reply):
@@ -381,7 +385,13 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
                         limit=a.limit.view(), conversations=a.records.list(), suggest_models=a.suggests_models(), settings=bool(a.settings), told=a.told(), told_open=a.told_open(), can=Can(**{k: a.may(k) for k in Can.model_fields}), look=Look(**a.look()),
                         cost=a.chosen.get("show_cost") is True,
                         coding_url=os.environ.get("BUGALUG_CODING_URL") if a.app_requests else None,
+                        account_url=account_url(),
                         allowance=a.allowance.view(a.allowance.who(None)) if a.allowance else None)
+
+    def account_url() -> Optional[str]:
+        # Keys are typed on Bugalug's own page, never here.
+        host = urlsplit(os.environ.get("BUGALUG_CODING_URL") or "")
+        return f"{host.scheme}://{host.netloc}/#keys" if host.netloc else None
 
     def settings_view(a: Assistant) -> AiSettings:
         if not a.settings:
@@ -416,7 +426,8 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
         root = a.workdir()
         seen = team.usage(a.records.load(r["id"]) or {} for r in a.records.list()) if found["agents"] else {}
         for h in found["agents"]:
-            h["consulted"], h["last"] = (seen.get(h["name"]) or (0, None))
+            past = [seen[n] for n in [h["name"], *team.formerly(root, h["name"])] if n in seen]
+            h["consulted"], h["last"] = sum(c for c, _ in past), max((t for _, t in past), default=None)
         connections = team.connections(found, root) if "connections" in a.features else []
         return Team(agents=found["agents"], skills=found["skills"], connections=connections, can_connect=a.may("connections"),
                     findings=team.health(found, {c["name"] for c in connections if c["configured"]} if "connections" in a.features else None),
@@ -443,7 +454,10 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
         must_team(a)
         fixed(a, "team")
         try:
-            team.set_helper(a.workdir(), name, change.description, change.tools, change.skills)
+            new = (change.name or "").strip()
+            if new and new != name:
+                team.rename_helper(a.workdir(), name, new)
+            team.set_helper(a.workdir(), new or name, change.description, change.tools, change.skills)
         except ValueError as e:
             raise HTTPException(400, str(e))
         return crew(a)
