@@ -173,3 +173,11 @@
 .ai-may tbody th { font-weight: normal; }
 .ai-may td { width: 1%; }
 .ai-settings .ai-row:has(> .ai-primary) { position: sticky; bottom: 0; background: var(--surface, var(--card, var(--bg, Canvas))); padding: 6px 0; }
+
+/* AI account: keys, plan and usage (Bugalug's pages) */
+.ai-account { display: flex; flex-direction: column; gap: 12px; }
+.ai-account .ai-field, .ai-account .ai-meter { display: flex; flex-direction: column; gap: 4px; }
+.ai-account .ai-meter .ai-row { justify-content: space-between; }
+.ai-account progress { width: 100%; }
+.ai-account input[type=password] { flex: 1; min-width: 10em; }
+.ai-fold > summary { cursor: pointer; font-weight: 600; margin: 6px 0; }

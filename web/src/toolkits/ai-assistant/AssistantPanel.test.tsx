@@ -9,6 +9,12 @@ const openTab = async (tab: string) => {  // ⚙, then one of its tabs
   await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
   await userEvent.click(await screen.findByRole("tab", { name: tab }));
 };
+const openSent = async () => {  // what each message carries: folded under the assistant's own tab, else a tab
+  await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+  await screen.findAllByRole("tab");
+  const own = screen.queryByRole("tab", { name: "What’s sent" });
+  await userEvent.click(own ?? (await screen.findByText("What’s sent", { selector: "summary" })));
+};
 const overview = (limit: Record<string, unknown> = { state: "ok", message: "", resets_at: null, kind: null, utilization: null }) => ({
   available: true, name: "Chef", modes: { chat: "Conversation" }, models: [], model: "", team: false, limit, conversations: [],
 });
@@ -146,7 +152,7 @@ describe("AssistantPanel", () => {
     await userEvent.selectOptions(earlier, await screen.findByRole("option", { name: /About the ending/ }));
     expect(await screen.findByText("A little.")).toBeTruthy();
     expect(onConversation).toHaveBeenCalledWith("old");  // the app is told which conversation is showing
-    await openTab("What’s sent");
+    await openSent();
     expect(screen.getByText("Chapter nine.")).toBeTruthy();
     expect(server.unknown).toEqual([]);
   });
@@ -357,12 +363,29 @@ describe("AssistantPanel", () => {
     expect(screen.queryByRole("tab", { name: "What’s sent" })).toBeNull();
   });
 
-  it("says where the AI comes from and sends the person to Bugalug to add a key", async () => {
+  it("shows status in an app and sends the person to Bugalug: keys are never typed into an app", async () => {
     fakeServer({ "GET /api/assistant": () => ({ ...overview(), account_url: "http://bugalug.test/#keys" }) });
     render(<AssistantPanel />);
     await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
-    await userEvent.click(screen.getByRole("tab", { name: "AI account" }));
-    expect(screen.getByRole("link", { name: /Add or change your AI keys/ }).getAttribute("href")).toBe("http://bugalug.test/#keys");
+    await userEvent.click(screen.getByRole("tab", { name: "Account" }));
+    expect(screen.getByRole("link", { name: /Manage in Bugalug/ }).getAttribute("href")).toBe("http://bugalug.test/#keys");
+    expect(screen.queryByLabelText(/ key$/)).toBeNull();
+  });
+
+  it("manages keys on Bugalug's own pages, never showing a saved one", async () => {
+    const sent: unknown[] = [];
+    const account = { summary: "", meters: [], settings: [], keys: [{ id: "google", label: "Google", hint: "", link: "", saved: "" }] };
+    fakeServer({ "GET /api/assistant": () => ({ ...overview(), account_here: true }), "GET /api/assistant/account": () => account,
+      "POST /api/assistant/account": (body: unknown) => { sent.push(body); return { ok: true, message: "Saved", account: { ...account, keys: [{ ...account.keys[0], saved: "…1234" }] } }; } });
+    render(<AssistantPanel />);
+    await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Account" }));
+    const box = await screen.findByLabelText("Google key");
+    await userEvent.type(box, "abc-1234");
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("saved …1234")).toBeTruthy();
+    expect((box as HTMLInputElement).value).toBe("");
+    expect(sent.length).toBe(1);
   });
 
   it("shows an app's own settings as tabs beside the assistant's", async () => {
@@ -429,7 +452,7 @@ describe("AssistantPanel", () => {
     const sent = server.calls("POST /api/assistant/conversations/{cid}/send")[0].body;
     expect(sent.context).not.toContain("SECRET PAGE");
     expect(sent.context).not.toContain("redraw");
-    await openTab("What’s sent");
+    await openSent();
     expect(screen.queryByText("SECRET PAGE")).toBeNull();
     expect((screen.getByLabelText(/What changed since its last answer/) as HTMLInputElement).checked).toBe(true);
     expect((screen.getByLabelText(/What you’re looking at/) as HTMLInputElement).checked).toBe(false);
@@ -450,7 +473,7 @@ describe("AssistantPanel", () => {
     await screen.findByRole("button", { name: "Settings" });
     for (const gone of ["Guidance", "Team", "What it’s told"]) expect(screen.queryByRole("button", { name: gone })).toBeNull();  // not in the way
     await userEvent.click(screen.getByRole("button", { name: "Settings" }));
-    expect((await screen.findAllByRole("tab")).map((t) => t.textContent)).toEqual(["Chef", "Team", "Guidance", "What’s sent"]);
+    expect((await screen.findAllByRole("tab")).map((t) => t.textContent)).toEqual(["Chef", "Team", "Guidance"]);
     expect(await screen.findByRole("columnheader", { name: "While we talk" })).toBeTruthy();  // the assistant's own tab first
     await userEvent.click(screen.getByRole("tab", { name: "Guidance" }));
     expect(await screen.findByRole("button", { name: "CLAUDE" })).toBeTruthy();
@@ -479,7 +502,7 @@ describe("AssistantPanel", () => {
     expect(panel.className).toContain("ai-dark");
     expect(panel.getAttribute("style")).toContain("--ai-accent: #336699");
     await userEvent.click(gear);
-    expect((await screen.findAllByRole("tab")).map((t) => t.textContent)).toEqual(["Chef", "What’s sent"]);  // no Team, no Guidance
+    expect((await screen.findAllByRole("tab")).map((t) => t.textContent)).toEqual(["Chef"]);  // no Team, no Guidance
   });
 
   it("shows a part of what is sent as fixed when the app's creator fixed it", async () => {
@@ -487,7 +510,7 @@ describe("AssistantPanel", () => {
       "GET /api/assistant": () => ({ ...overview(), settings: true, told: { context: true, news: false, actions: true }, told_open: { context: false, news: false, actions: true } }),
     });
     render(<AssistantPanel context={() => "Chapter nine."} />);
-    await openTab("What’s sent");
+    await openSent();
     const box = (label: RegExp) => screen.getByLabelText(label) as HTMLInputElement;
     expect(box(/What you’re looking at/).disabled).toBe(true);
     expect(box(/What changed since its last answer/).disabled).toBe(true);

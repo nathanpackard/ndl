@@ -24,6 +24,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assistant/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Account
+         * @description AI keys, plan and usage (Bugalug's pages).
+         */
+        get: operations["read_account_api_assistant_account_get"];
+        put?: never;
+        /**
+         * Change Account
+         * @description Save, test or forget a key, or change who pays (Bugalug's pages).
+         */
+        post: operations["change_account_api_assistant_account_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assistant/settings": {
         parameters: {
             query?: never;
@@ -461,6 +485,127 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** Account */
+        Account: {
+            /** @description the models on this computer */
+            local?: components["schemas"]["AccountLocal"] | null;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /** Keys */
+            keys?: components["schemas"]["AccountKey"][];
+            /** Meters */
+            meters?: components["schemas"]["AccountMeter"][];
+            /** Settings */
+            settings?: components["schemas"]["AccountSetting"][];
+        };
+        /** AccountChange */
+        AccountChange: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "save" | "test" | "forget" | "set";
+            /** Id */
+            id: string;
+            /**
+             * Value
+             * @default
+             */
+            value: string;
+        };
+        /** AccountKey */
+        AccountKey: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Hint
+             * @default
+             */
+            hint: string;
+            /**
+             * Link
+             * @description where to get such a key
+             * @default
+             */
+            link: string;
+            /**
+             * Saved
+             * @description the saved key's last characters, or empty: a key is never sent back
+             * @default
+             */
+            saved: string;
+        };
+        /** AccountLocal */
+        AccountLocal: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ready" | "no_models" | "stopped" | "missing";
+            /** Message */
+            message: string;
+            /** Models */
+            models?: string[];
+            /**
+             * Link
+             * @default
+             */
+            link: string;
+        };
+        /** AccountMeter */
+        AccountMeter: {
+            /** Label */
+            label: string;
+            /** Percent */
+            percent: number;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /** AccountOption */
+        AccountOption: {
+            /** Value */
+            value: string;
+            /** Label */
+            label: string;
+        };
+        /** AccountResult */
+        AccountResult: {
+            /** Ok */
+            ok: boolean;
+            /** Message */
+            message: string;
+            account: components["schemas"]["Account"];
+        };
+        /** AccountSetting */
+        AccountSetting: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Help
+             * @default
+             */
+            help: string;
+            /**
+             * Value
+             * @default
+             */
+            value: string;
+            /**
+             * Options
+             * @description none: a tick box, value "on" or ""
+             */
+            options?: components["schemas"]["AccountOption"][];
+        };
         /** AiSettings */
         AiSettings: {
             /**
@@ -1086,6 +1231,12 @@ export interface components {
              * @description where the person adds their AI keys, when the app runs on Bugalug
              */
             account_url: string | null;
+            /**
+             * Account Here
+             * @description keys, plan and usage are managed on this page (Bugalug's own pages only)
+             * @default false
+             */
+            account_here: boolean;
         };
         /** Piece */
         Piece: {
@@ -1303,6 +1454,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Overview"];
+                };
+            };
+        };
+    };
+    read_account_api_assistant_account_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Account"];
+                };
+            };
+        };
+    };
+    change_account_api_assistant_account_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccountChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

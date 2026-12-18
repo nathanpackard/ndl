@@ -104,7 +104,7 @@ def provider_limit(name, err):
     if err.startswith("429") or re.search(r"rate_limit|RESOURCE_EXHAUSTED", err):
         return RateLimitError(f"{name}'s rate limit was reached", wait=wait)
     if err.startswith(("401", "403")) or re.search(r"invalid_api_key|API_KEY_INVALID|authentication_error", err):
-        return ProviderError(f"{name} didn't accept the API key: check it on the API Keys panel.")
+        return ProviderError(f"{name} didn't accept the API key: check it under AI account in Bugalug.")
     return None
 
 

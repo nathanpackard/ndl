@@ -586,15 +586,90 @@ export function TeamView({ api, team, name, onTeam, onAsk }: { api: Api; team: T
 
 
 /** ⚙ Everything that isn't the conversation, in one place, in tabs: the assistant itself, its helpers and skills, its guidance, what's sent. */
-/** Where the AI comes from, what's been used, and the way to add a key (on Bugalug's page: keys aren't typed into apps). */
+type Acct = components["schemas"]["Account"];
+
+/** AI keys, plan and usage. Only Bugalug's own pages offer this: keys are never typed into an app's page. */
+export function AccountPane({ api, onChanged }: { api: Api; onChanged?: () => void }) {
+  const [account, setAccount] = useState<Acct | null>(null);
+  const [typed, setTyped] = useState<Record<string, string>>({});
+  const [said, setSaid] = useState("");
+  const [sure, setSure] = useState("");   // forgetting a key takes a second press
+  useEffect(() => {
+    api.GET("/api/assistant/account").then(({ data, error }) => (data ? setAccount(data) : setSaid(problem(error))));
+  }, [api]);
+  const change = async (action: "save" | "test" | "forget" | "set", id: string, value = "") => {
+    setSaid(action === "test" || action === "save" ? "Checking…" : "");
+    const { data, error } = await api.POST("/api/assistant/account", { body: { action, id, value } });
+    if (!data) return setSaid(problem(error));
+    setAccount(data.account);
+    setSaid(data.message);
+    if (data.ok && action === "save") setTyped((t) => ({ ...t, [id]: "" }));
+    if (data.ok && action !== "test") onChanged?.();
+  };
+  if (!account) return <p className="ai-muted ai-small">{said || "Loading…"}</p>;
+  return (
+    <div className="ai-banner ai-pane ai-account" aria-label="AI account">
+      {account.summary && <p>{account.summary}</p>}
+      {(account.meters ?? []).map((m) => (
+        <label key={m.label} className="ai-meter">
+          <span className="ai-row"><span>{m.label}</span><span className="ai-muted">{m.percent}% used</span></span>
+          <progress max={100} value={m.percent} />
+          {m.note && <span className="ai-muted ai-small">{m.note}</span>}
+        </label>
+      ))}
+      {(account.settings ?? []).map((s) => (
+        <label key={s.id} className="ai-field">
+          {s.options?.length ? (
+            <><span>{s.label}</span>
+              <select value={s.value} onChange={(e) => change("set", s.id, e.target.value)}>
+                {s.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select></>
+          ) : (
+            <span className="ai-row"><input type="checkbox" checked={s.value === "on"} onChange={(e) => change("set", s.id, e.target.checked ? "on" : "")} /> {s.label}</span>
+          )}
+          {s.help && <span className="ai-muted ai-small">{s.help}</span>}
+        </label>
+      ))}
+      {(account.keys ?? []).map((k) => (
+        <div key={k.id} className="ai-field">
+          <span className="ai-row">
+            <strong>{k.label}</strong>
+            <span className="ai-muted ai-small">{k.saved ? `saved ${k.saved}` : "no key saved"}</span>
+            {k.link && <a className="ai-small" href={k.link} target="_blank" rel="noopener">Get a key ↗</a>}
+          </span>
+          {k.hint && <span className="ai-muted ai-small">{k.hint}</span>}
+          <span className="ai-row">
+            <input type="password" autoComplete="new-password" aria-label={`${k.label} key`} placeholder="Paste a key"
+              value={typed[k.id] ?? ""} onChange={(e) => setTyped((t) => ({ ...t, [k.id]: e.target.value }))} />
+            <button type="button" disabled={!typed[k.id]?.trim() && !k.saved} onClick={() => change("test", k.id, typed[k.id]?.trim())}>Test</button>
+            <button type="button" className="ai-primary" disabled={!typed[k.id]?.trim()} onClick={() => change("save", k.id, typed[k.id]?.trim())}>Save</button>
+            {k.saved && <button type="button" onClick={() => { if (sure !== k.id) return setSure(k.id); setSure(""); change("forget", k.id); }}>{sure === k.id ? "Sure? Forget" : "Forget"}</button>}
+          </span>
+        </div>
+      ))}
+      {account.local && (
+        <div className="ai-field" aria-label="Local models">
+          <strong>Models on this computer</strong>
+          <span className="ai-muted ai-small">{account.local.message}</span>
+          {(account.local.models ?? []).length > 0 && <span className="ai-small">Found: {(account.local.models ?? []).join(", ")}</span>}
+          {account.local.state !== "ready" && account.local.link && <a className="ai-small" href={account.local.link} target="_blank" rel="noopener">Get Ollama ↗</a>}
+        </div>
+      )}
+      {said && <p role="status">{said}</p>}
+    </div>
+  );
+}
+
+/** In an app: what's connected and used, and the way to Bugalug, where it's all set up (once, for every app). Keys are
+ *  never typed into an app. */
 function Account({ info }: { info: Overview }) {
   const from = [...new Set((info.models ?? []).map((m) => m.sends_to || "this computer"))];
   return (
     <div className="ai-banner ai-pane" aria-label="AI account">
       <p>{from.length ? `${info.name} can use models from: ${from.join(", ")}.` : "No AI is connected yet."}</p>
       {info.allowance && <p className="ai-muted ai-small">Used today: ${info.allowance.spent.toFixed(2)} of ${info.allowance.limit.toFixed(2)}.</p>}
-      <p><a href={info.account_url ?? ""} target="_blank" rel="noopener">Add or change your AI keys ↗</a></p>
-      <p className="ai-muted ai-small">Keys are added in Bugalug and serve all your apps. You don't type them into an app.</p>
+      <p><a href={info.account_url ?? ""} target="_blank" rel="noopener">Manage in Bugalug ↗</a></p>
+      <p className="ai-muted ai-small">Keys and local models are set up once, in Bugalug, for all your apps.</p>
     </div>
   );
 }
@@ -616,12 +691,15 @@ export function SettingsScreen({ api, info, looking, actions, sections = [], onC
     if (tab === "helpers" && (info.guidance || info.team)) loadTeam();
   }, [tab, info.guidance, info.team, loadTeam]);
   const can = info.can ?? { settings: true, model: true, told: true, team: true, rules: true, conversations: true };
+  const own = !!info.settings && can.settings;
+  const sends = (can.told || can.settings) && Object.keys(info.told ?? { context: true }).length > 0;
+  const sent = <Sent api={api} looking={looking} actions={actions} carries={info.told ?? { context: true, news: true, actions: true }} guidance={!!info.guidance} canChange={!!info.settings} open={info.told_open ?? {}} onChanged={onChanged} />;
   const tabs: [string, string, boolean][] = [   // only what the creator left open to the person
-    ["assistant", name, !!info.settings && can.settings],
+    ["assistant", name, own],
     ["helpers", "Team", (!!info.guidance || !!info.team) && can.team],
     ["guidance", "Guidance", !!info.guidance && can.rules],
-    ["sent", "What’s sent", (can.told || can.settings) && Object.keys(info.told ?? { context: true }).length > 0],
-    ["account", "AI account", !!info.account_url],
+    ["sent", "What’s sent", sends && !own],   // (folded under the assistant's own tab when there is one: fewer tabs)
+    ["account", "Account", !!(info.account_url || info.account_here)],
     ...sections.map((x): [string, string, boolean] => [`app:${x.id}`, x.label, true]),
   ];
   const shown = tabs.filter(([, , on]) => on);
@@ -634,7 +712,12 @@ export function SettingsScreen({ api, info, looking, actions, sections = [], onC
         ))}
         <button className="ai-link ai-close" onClick={onClose} aria-label="Close settings" title="Back to the conversation">✕</button>
       </div>
-      {active === "assistant" && <AiSettings api={api} name={name} onSaved={onChanged} />}
+      {active === "assistant" && (
+        <>
+          <AiSettings api={api} name={name} onSaved={onChanged} />
+          {sends && <details className="ai-fold"><summary>What’s sent</summary>{sent}</details>}
+        </>
+      )}
       {active === "helpers" && (
         <>
           {team && (team.agents.length > 0 || team.skills.length > 0) ? (
@@ -650,10 +733,10 @@ export function SettingsScreen({ api, info, looking, actions, sections = [], onC
           )}
         </>
       )}
-      {active === "account" && <Account info={info} />}
+      {active === "account" && (info.account_here ? <AccountPane api={api} onChanged={onChanged} /> : <Account info={info} />)}
       {sections.map((x) => active === `app:${x.id}` && <div key={x.id} className="ai-banner ai-pane">{x.content}</div>)}
       {active === "guidance" && <Guidance api={api} only={["rules"]} canChange={info.can?.rules ?? true} onAsk={() => {}} />}
-      {active === "sent" && <Sent api={api} looking={looking} actions={actions} carries={info.told ?? { context: true, news: true, actions: true }} guidance={!!info.guidance} canChange={!!info.settings} open={info.told_open ?? {}} onChanged={onChanged} />}
+      {active === "sent" && sent}
     </div>
   );
 }

@@ -268,6 +268,7 @@ class Overview(Reply):
     conversations: list[ConversationSummary]
     cost: bool = Field(False, description="show what each turn cost (the creator decides)")
     account_url: Optional[str] = Field(None, description="where the person adds their AI keys, when the app runs on Bugalug")
+    account_here: bool = Field(False, description="keys, plan and usage are managed on this page (Bugalug's own pages only)")
 
 
 class QueueItem(Reply):
@@ -336,6 +337,60 @@ class HeldDecision(BaseModel):
     note: str = ""
 
 
+class AccountKey(BaseModel):
+    id: str
+    label: str
+    hint: str = ""
+    link: str = Field("", description="where to get such a key")
+    saved: str = Field("", description="the saved key's last characters, or empty: a key is never sent back")
+
+
+class AccountMeter(BaseModel):
+    label: str
+    percent: int
+    note: str = ""
+
+
+class AccountOption(BaseModel):
+    value: str
+    label: str
+
+
+class AccountSetting(BaseModel):
+    id: str
+    label: str
+    help: str = ""
+    value: str = ""
+    options: list[AccountOption] = Field(default_factory=list, description="none: a tick box, value \"on\" or \"\"")
+
+
+class AccountLocal(BaseModel):
+    state: Literal["ready", "no_models", "stopped", "missing"]
+    message: str
+    models: list[str] = Field(default_factory=list)
+    link: str = ""
+
+
+class Account(BaseModel):
+    local: Optional[AccountLocal] = Field(None, description="the models on this computer")
+    summary: str = ""
+    keys: list[AccountKey] = Field(default_factory=list)
+    meters: list[AccountMeter] = Field(default_factory=list)
+    settings: list[AccountSetting] = Field(default_factory=list)
+
+
+class AccountChange(BaseModel):
+    action: Literal["save", "test", "forget", "set"]
+    id: str
+    value: str = ""
+
+
+class AccountResult(BaseModel):
+    ok: bool
+    message: str
+    account: Account
+
+
 class Done(Reply):
     ok: bool = True
     message: str = ""
@@ -389,7 +444,7 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
                         allowance=a.allowance.view(a.allowance.who(None)) if a.allowance else None)
 
     def account_url() -> Optional[str]:
-        # Keys are typed on Bugalug's own page, never here.
+        # Keys are typed on Bugalug's own page, never on the app's.
         host = urlsplit(os.environ.get("BUGALUG_CODING_URL") or "")
         return f"{host.scheme}://{host.netloc}/#keys" if host.netloc else None
 
@@ -399,6 +454,18 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
         s, k = a.settings, a.settings.load()
         k["told"] = a.told()
         return AiSettings(categories=s.categories, uses=s.uses, offered=a.choices(), **k)
+
+    # Keys are typed only on Bugalug's own pages, which answer these themselves: an app's page is its own code, and
+    # could read whatever is typed into it.
+    @r.get("/account", response_model=Account)
+    def read_account() -> Account:
+        """AI keys, plan and usage (Bugalug's pages)."""
+        raise HTTPException(404, "Keys, plan and usage are in Bugalug, not in an app.")
+
+    @r.post("/account", response_model=AccountResult)
+    def change_account(change: AccountChange) -> AccountResult:
+        """Save, test or forget a key, or change who pays (Bugalug's pages)."""
+        raise HTTPException(404, "Keys, plan and usage are in Bugalug, not in an app.")
 
     @r.get("/settings", response_model=AiSettings)
     def read_settings(a: Assistant = Depends(pick)) -> AiSettings:
