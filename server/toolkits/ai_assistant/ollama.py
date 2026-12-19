@@ -30,6 +30,8 @@ PREFERRED = ("qwen4", "qwen3.8", "gemma4", "gpt-oss")
 
 
 def server():
+    if agent.gateway():  # an app asks the models on this computer through Bugalug's gateway too
+        return agent.gateway() + "/local"
     return os.environ.get("BUGALUG_OLLAMA") or "http://127.0.0.1:11434"
 
 

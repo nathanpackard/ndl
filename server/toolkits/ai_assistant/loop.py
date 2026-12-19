@@ -23,6 +23,7 @@ import os
 import re
 import subprocess
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass, field
@@ -331,6 +332,24 @@ TOOL_RUN = {"Read": _read, "Glob": _glob, "Grep": _grep, "Edit": _edit, "Write":
 
 # ---------------------------------------------------------------- providers
 
+HOSTS = {"anthropic": "api.anthropic.com", "google": "generativelanguage.googleapis.com", "openai": "api.openai.com"}
+
+
+def gateway():
+    """The base address of Bugalug's AI gateway, when this app was started with one (BUGALUG_AI_URL). An app never
+    holds a key: it asks models through the gateway, which adds the key, checks the person's plan and counts usage."""
+    return os.environ.get("BUGALUG_AI_URL", "").rstrip("/")
+
+
+def endpoint(provider, url):
+    """A provider's address: its own, or the same call through the gateway when there is one."""
+    base = gateway()
+    parts = urllib.parse.urlsplit(url)
+    if not base or parts.hostname != HOSTS.get(provider):
+        return url
+    return f"{base}/{provider}{parts.path}" + (f"?{parts.query}" if parts.query else "")
+
+
 def _post(url, body, headers, timeout=600):
     req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", **headers})
     try:
@@ -371,7 +390,7 @@ class Anthropic:
                           for t in tools]}
         try:
             data = await asyncio.get_running_loop().run_in_executor(None, lambda: _post(
-                "https://api.anthropic.com/v1/messages", body,
+                endpoint("anthropic", "https://api.anthropic.com/v1/messages"), body,
                 {"x-api-key": self.key, "anthropic-version": "2023-06-01"}))
         except ProviderError as e:
             raise provider_limit("Anthropic", str(e)) or e from None
@@ -444,7 +463,7 @@ class Google:
         body = self.body(system, messages, tools)
         try:
             data = await asyncio.get_running_loop().run_in_executor(None, lambda: _post(
-                f"{self.BASE}/models/{self.model}:generateContent", body, {"x-goog-api-key": self.key}))
+                f"{endpoint('google', self.BASE)}/models/{self.model}:generateContent", body, {"x-goog-api-key": self.key}))
         except ProviderError as e:
             err = str(e)
             if err.startswith("429") or "RESOURCE_EXHAUSTED" in err:  # (a 503 is "busy": retried as such by run)
@@ -461,7 +480,7 @@ MODEL_LISTS = {"anthropic": ("https://api.anthropic.com/v1/models", "x-api-key",
 def list_models(provider, key, timeout=8):
     """The provider's list of models for this key (also how a key is tested: it costs nothing)."""
     url, header, value = MODEL_LISTS[provider]
-    req = urllib.request.Request(url, headers={header: value.format(key),
+    req = urllib.request.Request(endpoint(provider, url), headers={header: value.format(key),
                                                **({"anthropic-version": "2023-06-01"} if provider == "anthropic" else {})})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -523,7 +542,7 @@ class OpenAI:
         body = self.body(system, messages, tools)
         try:
             data = await asyncio.get_running_loop().run_in_executor(None, lambda: _post(
-                f"{self.base_url}/chat/completions", body,
+                f"{endpoint('openai', self.base_url)}/chat/completions", body,
                 {"Authorization": f"Bearer {self.key}"}))
         except ProviderError as e:
             raise provider_limit("OpenAI", str(e)) or e from None

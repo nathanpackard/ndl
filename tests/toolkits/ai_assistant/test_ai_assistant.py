@@ -21,6 +21,12 @@ from server.toolkits.app_server import limits
 from server.toolkits.ai_assistant.engine import runs_commands
 
 
+def setUpModule():
+    """These tests choose their own models and keys: an app's check runs with Bugalug's gateway address in its environment,
+    which would answer with this computer's real ones."""
+    os.environ.pop("BUGALUG_AI_URL", None)
+
+
 class FakeClient:
     """Plays one scripted turn per query: ("text", s), ("tool", name, input), ("result", cost),
     ("limit", status), ("wait", seconds)."""

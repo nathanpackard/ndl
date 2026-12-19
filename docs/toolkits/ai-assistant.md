@@ -135,7 +135,7 @@ edits a helper from a form. Checks that are about one app's content (a book's co
 ## Models and privacy
 
 The person picks: their Claude login (the owner only, when they've turned it on), Anthropic, Google or OpenAI
-keys from `~/.bugalug/secrets.json`, or Ollama. The panel says who receives what is said. Never give it the app's
+keys (an app holds none: Bugalug's AI gateway adds them, `BUGALUG_AI_URL`), or Ollama. The panel says who receives what is said. Never give it the app's
 code, other contexts or secrets. It answers only a page on this computer; a hosted app needs another arrangement.
 
 ## What the creator decides (not you, in the app's code)

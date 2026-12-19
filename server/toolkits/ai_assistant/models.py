@@ -2,7 +2,8 @@
 
 A model id is "<provider>:<model>": claude (the owner's own Claude Code login), anthropic, google, openai (their
 own API keys) or ollama (a model on this computer). Keys and the login setting are read from ~/.bugalug
-(secrets.json, settings.json), never from the app.
+(settings.json), never from the app. An app holds no key at all: started by Bugalug it is given a gateway address
+(BUGALUG_AI_URL), and the gateway adds the person's key.
 
 The Claude login is the owner's alone: offered only when they're Bugalug's admin and have turned it on, because
 Anthropic's terms don't let a product offer its users a Claude login.
@@ -12,6 +13,7 @@ import json
 import os
 import shutil
 import time
+import urllib.request
 from pathlib import Path
 
 from . import loop, ollama
@@ -50,10 +52,27 @@ def owner_login():
     return s.get("role") == "admin" and s.get("dev_claude_login") is True and bool(shutil.which("claude"))
 
 
+_gateway_providers = {"at": 0.0, "from": "", "names": ()}
+
+
+def gateway_providers():
+    """The providers the gateway has a key for (it says which, never what the keys are), asked at most every 10 seconds."""
+    base = loop.gateway()
+    if _gateway_providers["from"] != base or time.time() - _gateway_providers["at"] > 10:
+        try:
+            with urllib.request.urlopen(base + "/providers", timeout=3) as r:
+                names = tuple(json.loads(r.read()).get("providers", ()))
+        except Exception:  # the gateway isn't there: no providers, and a turn will say why
+            names = ()
+        _gateway_providers.update(at=time.time(), **{"from": base, "names": names})
+    return _gateway_providers["names"]
+
+
 def api_key(provider):
-    key = _json("secrets.json").get(provider, "")
-    if isinstance(key, str) and key.strip():
-        return key.strip()
+    """What stands for a provider's key. In an app that is "gateway" (a placeholder: the gateway adds the real key) for each
+    provider the gateway has one for. Outside an app, only the operator's own environment: this module reads no key file."""
+    if loop.gateway():
+        return "gateway" if provider in gateway_providers() else ""
     return next((os.environ[n].strip() for n in KEY_ENV.get(provider, ()) if os.environ.get(n, "").strip()), "")
 
 

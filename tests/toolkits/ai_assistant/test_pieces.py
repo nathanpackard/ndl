@@ -1,9 +1,12 @@
 """pieces.py: a Markdown document changed one piece at a time, never breaking the rest."""
+import asyncio
+import json
+import os
 import tempfile
 from pathlib import Path
 import unittest
 
-from server.toolkits.ai_assistant import pieces as blocks, team
+from server.toolkits.ai_assistant import loop, models, ollama, pieces as blocks, team
 
 DOC = """---
 name: writer
@@ -129,3 +132,83 @@ class Renaming(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ThroughTheGateway(unittest.TestCase):
+    """An app holds no AI key: asked through Bugalug's gateway (BUGALUG_AI_URL), which adds it."""
+
+    def setUp(self):
+        import http.server
+        import threading
+        from unittest import mock
+        self.seen = []
+        outer = self
+
+        class Fake(http.server.BaseHTTPRequestHandler):
+            def reply(self, obj):
+                out = json.dumps(obj).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            def do_GET(self):
+                outer.seen.append(("GET", self.path, dict(self.headers)))
+                self.reply({"providers": ["anthropic", "local"]} if self.path.endswith("/providers") else {"models": [], "data": []})
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                outer.seen.append(("POST", self.path, dict(self.headers), json.loads(body)))
+                self.reply({"content": [{"type": "text", "text": "hi"}], "stop_reason": "end_turn", "usage": {}})
+
+            def log_message(self, *a):
+                pass
+        self.srv = http.server.HTTPServer(("127.0.0.1", 0), Fake)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.srv.server_port}/t/TOKEN"
+        self.env = mock.patch.dict(os.environ, {"BUGALUG_AI_URL": self.base, "ANTHROPIC_API_KEY": "sk-ant-in-env",
+                                                "BUGALUG_HOME": tempfile.mkdtemp()})
+        self.env.start()
+        models._gateway_providers.update(at=0.0, names=())
+
+    def tearDown(self):
+        self.env.stop()
+        self.srv.shutdown()
+        self.srv.server_close()
+
+    def test_providers_are_whatever_the_gateway_has_a_key_for(self):
+        self.assertEqual(models.api_key("anthropic"), "gateway")
+        self.assertEqual(models.api_key("openai"), "")  # the gateway has none
+        self.assertEqual(self.seen[0][1], "/t/TOKEN/providers")
+
+    def test_no_key_from_the_environment_or_a_file_reaches_an_app(self):
+        home = Path(os.environ["BUGALUG_HOME"])
+        (home / "secrets.json").write_text(json.dumps({"openai": "sk-from-file"}))
+        self.assertEqual(models.api_key("openai"), "")
+        self.assertNotIn("sk-ant-in-env", json.dumps(self.seen))
+
+    def test_a_model_is_asked_through_the_gateway_with_a_placeholder_not_a_key(self):
+        reply = asyncio.run(loop.Anthropic("claude-sonnet-5-5", models.api_key("anthropic")).complete("be brief", [], []))
+        self.assertEqual(reply.content[0]["text"], "hi")
+        post = next(s for s in self.seen if s[0] == "POST")
+        self.assertEqual(post[1], "/t/TOKEN/anthropic/v1/messages")
+        self.assertEqual({k.lower(): v for k, v in post[2].items()}.get("x-api-key"), "gateway")
+
+    def test_addresses_are_rewritten_for_each_provider_and_only_those(self):
+        e = loop.endpoint
+        self.assertEqual(e("anthropic", "https://api.anthropic.com/v1/messages"), self.base + "/anthropic/v1/messages")
+        self.assertEqual(e("google", "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200"),
+                         self.base + "/google/v1beta/models?pageSize=200")
+        self.assertEqual(e("openai", "https://api.openai.com/v1/chat/completions"), self.base + "/openai/v1/chat/completions")
+        self.assertEqual(e("openai", "https://other.example/v1"), "https://other.example/v1")  # a compatible service of their own
+        self.assertEqual(e("anthropic", "https://api.openai.com/v1/x"), "https://api.openai.com/v1/x")
+
+    def test_models_on_this_computer_go_through_it_too(self):
+        self.assertEqual(ollama.server(), self.base + "/local")
+
+    def test_without_a_gateway_only_the_operators_environment_is_used(self):
+        os.environ.pop("BUGALUG_AI_URL")
+        home = Path(os.environ["BUGALUG_HOME"])
+        (home / "secrets.json").write_text(json.dumps({"openai": "sk-from-file"}))
+        self.assertEqual(models.api_key("openai"), "")
+        self.assertEqual(models.api_key("anthropic"), "sk-ant-in-env")
