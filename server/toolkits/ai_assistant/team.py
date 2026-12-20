@@ -73,15 +73,27 @@ def rules(root):
                         for f in files if (t := _read(f, root).strip()))
 
 
-def load(root):
-    """{"agents": [...], "skills": [...]}, each {"name", "description", "file", "instructions", "tools", "skills"}."""
-    root = Path(root)
+def load(root, shipped=None):
+    """{"agents": [...], "skills": [...]}, each {"name", "description", "file", "instructions", "tools", "skills", "model"}.
+    `shipped` is the app's own team (its folder, read only): what a new project starts with. The context's own file of the same name wins."""
+    mine = _load(Path(root))
+    if not shipped or not Path(shipped).is_dir():
+        return mine
+    theirs = _load(Path(shipped))
+    out = {}
+    for kind in ("agents", "skills"):
+        have = {x["name"] for x in mine[kind]}
+        out[kind] = mine[kind] + [{**x, "shipped": True} for x in theirs[kind] if x["name"] not in have]
+    return out
+
+
+def _load(root):
 
     def one(path, fallback):
         head, body = _header(_read(path, root))
         return {"name": head.get("name") or fallback, "description": head.get("description", ""),
                 "file": path.relative_to(root).as_posix(), "instructions": body,
-                "tools": _words(head.get("tools")), "skills": _words(head.get("skills")),
+                "tools": _words(head.get("tools")), "skills": _words(head.get("skills")), "model": head.get("model", ""),
                 "extra": sorted(k for k in head if k not in AGENT_FIELDS) if path.parent.name == "agents" else []}
 
     agents = [one(f, f.stem) for f in sorted((root / ".claude/agents").glob("*.md"))]

@@ -536,6 +536,24 @@ class OtherModels(unittest.TestCase):
         self.assertIn("MARK-FOUND", json.dumps(model.asked[3][1]))
         self.assertEqual([e["text"] for e in turn["events"] if e["type"] == "text"], ["The editor says so."])
 
+    def test_a_helper_whose_header_names_a_tier_works_on_that_tiers_model(self):
+        (self.root / ".claude/agents/editor.md").write_text("---\nname: editor\ndescription: Checks.\ntools: Read\nmodel: strong\n---\nMARK-EDITOR\n")
+        ids = [c["id"] for c in self.assistant(FakeModel()).choices()]
+        main_id = self.assistant(FakeModel()).model()
+        other_id = next(i for i in ids if i != main_id)
+        main = FakeModel([call("Agent", subagent_type="editor", prompt="check it")], [said("All done.")])
+        other = FakeModel([said("Checked on the strong model.")])
+        by = {main_id: main, other_id: other}
+        a = Assistant("test-app", workdir=lambda: self.root, records=Records(lambda: self.root / ".state"), policy=FilesPolicy(root=lambda: self.root),
+                      prompt=lambda c: "MARK-APP", provider_factory=lambda name: by[name], usage_log=lambda: self.home / "usage.jsonl",
+                      tiers={"strong": (other_id,)})
+        turn = self.send(a, "check")
+        self.assertEqual(len(other.asked), 1)                                   # the helper asked the tier's model...
+        self.assertIn("MARK-EDITOR", other.asked[0][0])
+        self.assertEqual(len(main.asked), 2)                                    # ...and the conversation's model only asked twice (call, then summary)
+        self.assertTrue(any(e["type"] == "note" and "editor is working on" in e["text"] for e in turn["events"]))
+        self.assertIn("Checked on the strong model.", json.dumps(main.asked[1][1]))
+
     def test_the_choices_instruction_is_specific_enough_for_a_small_model(self):
         model = FakeModel([said("ok")])
         self.send(self.assistant(model), "hello")
@@ -697,6 +715,47 @@ class CreatorsAnswers(unittest.TestCase):
         self.assertEqual(make()[1], "ollama:qwen")                                                    # (the app's own order)
         self.assertEqual(make(models_default="claude:opus, ollama:")[1], "claude:opus")              # (the creator's order first)
         self.assertEqual(make(models_default="claude:opus", models_offered="ollama:, claude:sonnet")[1], "ollama:qwen")   # (not offered: never picked)
+
+    def test_a_tier_resolves_to_the_first_model_this_person_has_so_local_only_cloud_only_and_both_all_work(self):
+        folder = Path(tempfile.mkdtemp())
+        local = [{"id": "ollama:qwen", "label": "q", "provider": "ollama", "sends_to": ""}]
+        cloud = [{"id": "claude:sonnet", "label": "s", "provider": "claude", "sends_to": "Anthropic"}]
+        def make(offered, **answers):
+            with mock.patch.object(limits, "answers", return_value=answers):
+                a = Assistant("t", workdir=lambda: folder, records=Records(lambda: folder), policy=FilesPolicy(root=lambda: folder), prompt=lambda c: "",
+                              tiers={"strong": ("claude:sonnet", "ollama:qwen"), "fast": ("ollama:",)})
+            only = [m for m in offered if any(m["id"].startswith(p.strip()) for p in str(answers.get("models_offered") or m["id"]).split(","))]
+            a.choices = lambda: only
+            return a
+        self.assertEqual(make(local).tier_model("strong"), "ollama:qwen")               # (no cloud: the next on its list)
+        self.assertEqual(make(cloud).tier_model("strong"), "claude:sonnet")             # (no local: the cloud one)
+        self.assertEqual(make(local + cloud).tier_model("strong"), "claude:sonnet")     # (both: the best first)
+        self.assertEqual(make(cloud).tier_model("fast"), "")                            # (nothing for it: not available)
+        a = make(cloud)
+        self.assertEqual(a.helper_model("fast", "claude:sonnet"), "claude:sonnet")      # ... so the helper keeps the conversation's model
+        self.assertEqual(a.helper_model("", "claude:sonnet"), "claude:sonnet")
+        self.assertEqual(a.helper_model("sonnet", "claude:sonnet"), "claude:sonnet")    # (a Claude Code alias is left to Claude Code)
+        both = make(local + cloud)
+        self.assertEqual(both.helper_model("ollama:qwen", "claude:sonnet"), "ollama:qwen")
+        self.assertEqual(both.helper_model("ollama:nothere", "claude:sonnet"), "claude:sonnet")
+        mine = make(local + cloud, models_tiers="strong=ollama:qwen; vision=claude:")   # the creator's own lists win, and may add a tier
+        self.assertEqual((mine.tier_model("strong"), mine.tier_model("vision")), ("ollama:qwen", "claude:sonnet"))
+        only = make(local + cloud, models_offered="ollama:")                           # a model the creator did not offer is never used
+        self.assertEqual(only.tier_model("strong"), "ollama:qwen")
+
+    def test_the_app_ships_a_team_and_the_projects_own_files_win(self):
+        from server.toolkits.ai_assistant import team as team_mod
+        project, shipped = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        (shipped / ".claude/agents").mkdir(parents=True)
+        (shipped / ".claude/agents/editor.md").write_text("---\nname: editor\ndescription: App's editor\nmodel: strong\n---\nShipped.")
+        (shipped / ".claude/agents/checker.md").write_text("---\nname: checker\ndescription: Checks\nmodel: vision\n---\nCheck.")
+        (project / ".claude/agents").mkdir(parents=True)
+        (project / ".claude/agents/editor.md").write_text("---\nname: editor\ndescription: Mine\n---\nMine.")
+        crew = team_mod.load(project, shipped)
+        by = {a["name"]: a for a in crew["agents"]}
+        self.assertEqual((by["editor"]["description"], by["editor"].get("shipped")), ("Mine", None))
+        self.assertEqual((by["checker"]["model"], by["checker"]["shipped"]), ("vision", True))
+        self.assertEqual([a["name"] for a in team_mod.load(project)["agents"]], ["editor"])    # (nothing shipped: as before)
 
     def test_a_part_of_what_is_sent_can_be_fixed_by_the_creator(self):
         from server.toolkits.ai_assistant import Settings

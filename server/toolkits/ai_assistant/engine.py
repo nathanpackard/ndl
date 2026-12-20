@@ -809,6 +809,10 @@ class Conversation:
             elif kind == "tool":
                 self.emit({"type": "tool", "tool": data[0], "text": self.assistant.describe(data[0], data[1]), "sub": True})
 
+        mine = self.assistant.helper_model(agent.get("model"), self.model)
+        if mine and mine != self.model:    # the helper has a model of its own (a tier or an id): it works on that one
+            self.emit({"type": "note", "text": f"{agent['name']} is working on {mine}"})
+            provider = self.assistant.provider_factory(mine)
         provider_said, provider.on_text = getattr(provider, "on_text", None), None  # its words aren't the reply
         try:
             allowed = [t for t in tools + team.tools({"agents": [], "skills": crew["skills"]})
@@ -1020,7 +1024,8 @@ class Assistant:
                  paid_by="API key", guard_secrets=True,
                  secret_patterns=(), report_style=False, carry_on=False, allowance=None, place=None,
                  watch=None, validate=None, suggest_models=False, app_requests=False,
-                 name_note=False, settings=None, claude_login=False, feedback=False, documents=None, learn_note=""):
+                 name_note=False, settings=None, claude_login=False, feedback=False, documents=None, learn_note="",
+                 tiers=None, shipped_team=None):
         self.app, self.workdir, self.records, self.policy, self.prompt = app_id, workdir, records, policy, prompt
         self.default_name = name   # a string, or a function returning one (see `name`)
         self.modes = dict(modes or {"chat": "Conversation"})
@@ -1031,6 +1036,8 @@ class Assistant:
         self.place = place
         self.describe = describe or (lambda name, inp: describe_tool(name, inp, place))
         self.suggest_models, self.app_requests, self.name_note = suggest_models, app_requests, name_note
+        self.tiers_default = {k: tuple(v) for k, v in (tiers or {}).items()}   # tier name -> model-id starts, best first (see tiers())
+        self.shipped_team = shipped_team       # the app's own helpers and skills (a folder, or a function returning one): a new project starts with them
         self.claude_login = claude_login   # the app is run by its owner, who may use their own Claude login (models.py)
         self.settings = settings   # the person's AI settings (settings.py): they decide, and can change them as it runs
         if settings:
@@ -1260,8 +1267,41 @@ class Assistant:
         return ""
 
     def team(self):
-        """The helpers and skills of the context, if the app uses them."""
-        return team.load(self.workdir()) if "team" in self.features else {"agents": [], "skills": []}
+        """The helpers and skills of the context, if the app uses them, on top of the ones the app ships."""
+        if "team" not in self.features:
+            return {"agents": [], "skills": []}
+        shipped = self.shipped_team() if callable(self.shipped_team) else self.shipped_team
+        return team.load(self.workdir(), shipped)
+
+    def tiers(self):
+        """{tier: model-id starts}: the app's, with the creator's own on top ("strong=claude:sonnet, ollama:qwen; fast=ollama:gemma")."""
+        out = dict(self.tiers_default)
+        for part in str(self.chosen.get("models_tiers") or "").replace("\n", ";").split(";"):
+            name, _, starts = part.partition("=")
+            starts = tuple(p.strip() for p in starts.split(",") if p.strip())
+            if name.strip() and starts:
+                out[name.strip()] = starts
+        return out
+
+    def tier_model(self, tier):
+        """The model a tier resolves to for this person now: the first of its list that is offered, else "" (it is not available)."""
+        ids = [c["id"] for c in self.choices()]
+        for start in self.tiers().get(tier, ()):
+            found = next((i for i in ids if i.startswith(start)), None)
+            if found:
+                return found
+        return ""
+
+    def helper_model(self, wanted, current):
+        """The model a helper runs on. Its `model` line may be a tier ("strong"), the start of a model id ("ollama:qwen"), or empty or
+        anything else (a Claude Code alias): then it works on the conversation's own model. A tier with nothing available does the same."""
+        wanted = (wanted or "").strip()
+        if wanted in self.tiers():
+            return self.tier_model(wanted) or current
+        if ":" in wanted:
+            ids = [c["id"] for c in self.choices()]
+            return next((i for i in ids if i.startswith(wanted)), current)
+        return current
 
     def choices(self):
         """The models this person can use in this app now."""
