@@ -102,5 +102,25 @@
   "install": [
     "pip",
     "npm"
+  ],
+  "prepare_inputs": [
+    "native/ndl_python.cpp",
+    "image",
+    "imageIO",
+    "processing",
+    "image.h",
+    "imageIO.h",
+    "mathHelpers.h",
+    "utility.h",
+    "enginebuild.py",
+    "webbuild.py",
+    "web/src",
+    "web/index.html",
+    "web/package.json",
+    "web/vite.config.ts"
+  ],
+  "prepare_unless": [
+    "native/build/built-from",
+    "web/dist/index.html"
   ]
 }
