@@ -5,7 +5,8 @@
   "description": "ndl: a header-only C++ library for N-dimensional image processing, with a web app that shows volumes in ndl's viewer.",
   "hosting": "platform",
   "runtime": {
-    "port": 8801
+    "port": 8801,
+    "health": "/"
   },
   "start": [
     "python",
@@ -92,5 +93,14 @@
     ],
     "folders": [],
     "ai": []
-  }
+  },
+  "prepare": [
+    "sh",
+    "-c",
+    "python enginebuild.py && python -c 'import webbuild; webbuild.build()'"
+  ],
+  "install": [
+    "pip",
+    "npm"
+  ]
 }
