@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Angles, dragged, rotation, startAngles } from "./turn";
+import { type Angles, dragged, orthogonalAngles, rotation, startAngles } from "./turn";
 
 const transpose = (A: number[]) => [0, 3, 6, 1, 4, 7, 2, 5, 8].map((k) => A[k]);
 const mul = (A: number[], B: number[]) => [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => A[i * 3] * B[j] + A[i * 3 + 1] * B[3 + j] + A[i * 3 + 2] * B[6 + j]));
@@ -14,6 +14,25 @@ function turnBetween(before: Angles, after: Angles) {
 }
 
 const STARTS: Angles[] = [startAngles(), [0, 0, 0], [120, 50, -30], [-70, -80, 15], [10, 10, 170]];
+
+describe("the orthogonal view", () => {
+  it("shows the first axis across, the second down and the third straight into the screen", () => {
+    const R = rotation(orthogonalAngles());
+    const screen = (axis: number) => [R[axis], -R[3 + axis]]; // right, then down (the view's y is up)
+    expect(screen(0).map(Math.abs)).toEqual([1, 0]);
+    expect(screen(0)[0]).toBe(1);
+    expect(screen(1)).toEqual([0, 1]);
+    expect(screen(2).map(Math.abs)).toEqual([0, 0]);
+  });
+
+  it("is a new set of angles each time, and a turn from it stays square about the screen's axes", () => {
+    const a = orthogonalAngles();
+    a[0] = 99;
+    expect(orthogonalAngles()).toEqual([0, 0, 0]);
+    const { axis } = turnBetween(orthogonalAngles(), dragged(orthogonalAngles(), 8, 0, "across"));
+    expect(axis[1]).toBeCloseTo(1, 6);
+  });
+});
 
 describe("the starting view", () => {
   it("is a new set of angles each time, so one view's turning never changes another's reset", () => {

@@ -1,6 +1,6 @@
 // The view windows: each shows the volume you're editing in its own way, and any number can be open at once.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { dragged, type Lock, rotation, startAngles } from "./turn";
+import { dragged, type Lock, orthogonalAngles, rotation, startAngles } from "./turn";
 import { format, LUTS, lut as lutBytes, slicePixels, valueAt, type Volume } from "./volume";
 
 export type Kind = "slice" | "projection" | "plot" | "histogram";
@@ -588,7 +588,7 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
             {label}
           </button>
         ))}
-        <button className="btn" title="Back to the starting view (the lock stays as it is)" onClick={() => patch({ angles: startAngles() })}>
+        <button className="btn" title="Look straight on, with the axes square to the screen (the lock stays as it is)" onClick={() => patch({ angles: orthogonalAngles() })}>
           ⟲ Reset
         </button>
       </div>
@@ -618,7 +618,7 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
               <input type="range" min={-180} max={180} value={Math.round(((view.angles[i] + 180) % 360 + 360) % 360 - 180)} onChange={(e) => { const next = view.angles.slice() as [number, number, number]; next[i] = Number(e.target.value); patch({ angles: next }); }} />
             </label>
           ))}
-          <button className="btn" onClick={() => patch({ angles: startAngles() })}>Reset 3D view</button>
+          <button className="btn" onClick={() => patch({ angles: orthogonalAngles() })}>Reset 3D view</button>
         </div>
       </details>
     </div>

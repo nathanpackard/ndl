@@ -4,8 +4,11 @@ export type Angles = [turn: number, tilt: number, roll: number];
 /** free: any direction. across: only left and right. down: only up and down. */
 export type Lock = "free" | "across" | "down";
 
-/** Where a projection starts, and what "Reset 3D view" goes back to. */
+/** Where a projection starts: turned a little, so it looks three-dimensional. */
 export const startAngles = (): Angles => [30, -25, 0];
+
+/** What Reset goes back to: straight on, so the picture's axes run exactly across, down and into the screen. */
+export const orthogonalAngles = (): Angles => [0, 0, 0];
 
 const rad = (d: number) => (d * Math.PI) / 180;
 const deg = (r: number) => (r * 180) / Math.PI;
