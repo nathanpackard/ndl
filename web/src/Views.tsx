@@ -388,6 +388,29 @@ function rotation([turn, tilt, roll]: [number, number, number]): number[] {
   return mul(mul(mul(Rz, Rx), Ry), flip); // row-major
 }
 
+/**
+ * The angles after the mouse moves (dx, dy) pixels. The picture turns about the screen axis that is perpendicular to the
+ * movement, so whatever is in front follows the mouse, however it's already turned. (Adding to turn and tilt separately
+ * only does that when it hasn't been tilted: a turn is about the picture's own upright axis.)
+ */
+function dragged(angles: [number, number, number], dx: number, dy: number): [number, number, number] {
+  const length = Math.hypot(dx, dy);
+  if (!length) return angles;
+  const [ux, uy] = [dy / length, dx / length];
+  const a = rad(length * 0.5); // half a degree a pixel
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  const t = 1 - c;
+  const Q = [c + t * ux * ux, t * ux * uy, s * uy, t * ux * uy, c + t * uy * uy, -s * ux, -s * uy, s * ux, c]; // about (ux, uy, 0)
+  const R = rotation(angles);
+  const next = [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => Q[i * 3] * R[j] + Q[i * 3 + 1] * R[3 + j] + Q[i * 3 + 2] * R[6 + j]));
+  // undo the flip, then read turn, tilt and roll back out of Rz·Rx·Ry
+  const M = next.map((v, k) => (k % 3 === 0 ? v : -v));
+  const sinTilt = Math.max(-1, Math.min(1, M[7]));
+  const deg = (r: number) => (r * 180) / Math.PI;
+  if (Math.abs(sinTilt) > 0.999999) return [deg(Math.atan2(M[2], M[0])), deg(Math.asin(sinTilt)), 0]; // straight up or down: roll and turn are the same turn
+  return [deg(Math.atan2(-M[6], M[8])), deg(Math.asin(sinTilt)), deg(Math.atan2(-M[1], M[4]))];
+}
+
 const SIDE = 256;
 
 /** A see-through 3D rendering of three axes (the others held at the crosshair). Values outside the brightness window vanish. */
@@ -559,8 +582,7 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
     if (e.button !== 0) return;
     let [x, y] = [e.clientX, e.clientY];
     const move = (m: MouseEvent) => {
-      const [turn, tilt, roll] = angles.current;
-      patch({ angles: [turn + (m.clientX - x) * 0.5, Math.max(-180, Math.min(180, tilt + (m.clientY - y) * 0.5)), roll] });
+      patch({ angles: dragged(angles.current, m.clientX - x, m.clientY - y) });
       [x, y] = [m.clientX, m.clientY];
     };
     const end = () => {
