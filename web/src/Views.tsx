@@ -588,6 +588,9 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
             {label}
           </button>
         ))}
+        <button className="btn" title="Back to the starting view (the lock stays as it is)" onClick={() => patch({ angles: startAngles() })}>
+          ⟲ Reset
+        </button>
       </div>
       <div className="projection-stage" ref={box} onMouseDown={drag} title="Drag to turn it; the wheel moves the crosshair along the depth axis">
         <canvas ref={glCanvas} />

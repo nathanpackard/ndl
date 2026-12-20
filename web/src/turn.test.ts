@@ -15,6 +15,14 @@ function turnBetween(before: Angles, after: Angles) {
 
 const STARTS: Angles[] = [startAngles(), [0, 0, 0], [120, 50, -30], [-70, -80, 15], [10, 10, 170]];
 
+describe("the starting view", () => {
+  it("is a new set of angles each time, so one view's turning never changes another's reset", () => {
+    const a = startAngles();
+    a[0] = 99;
+    expect(startAngles()).toEqual([30, -25, 0]);
+  });
+});
+
 describe("dragging the projection", () => {
   it("turns it about the screen axis perpendicular to the mouse, whatever its angles", () => {
     for (const start of STARTS)
