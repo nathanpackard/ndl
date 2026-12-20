@@ -1,5 +1,6 @@
 // The view windows: each shows the volume you're editing in its own way, and any number can be open at once.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { dragged, type Lock, rotation, startAngles } from "./turn";
 import { format, LUTS, lut as lutBytes, slicePixels, valueAt, type Volume } from "./volume";
 
 export type Kind = "slice" | "projection" | "plot" | "histogram";
@@ -24,6 +25,8 @@ export interface ViewState {
   alpha: number;
   /** projection: turn, tilt and roll, in degrees */
   angles: [number, number, number];
+  /** projection: which way dragging may turn it (free when absent) */
+  lock?: Lock;
   /** false once the person has folded away this view's settings, or its position sliders */
   settings?: boolean;
   positions?: boolean;
@@ -56,8 +59,8 @@ export const axisName = (vol: Volume, k: number, color: boolean) => (color && k 
 export function startingViews(dim: number, color = false): ViewState[] {
   const o = color ? 1 : 0; // a color axis isn't one to look along
   const n = dim - o;
-  const base = { zoom: 0, lut: "Grays", linked: true, log: false, mode: "transparent" as Mode, alpha: 50, angles: [30, -25, 0] as [number, number, number] };
-  const view = (id: number, kind: Kind, h: number, v: number, d = h): ViewState => ({ ...base, id, kind, h: o + h, v: o + v, d: o + d });
+  const base = { zoom: 0, lut: "Grays", linked: true, log: false, mode: "transparent" as Mode, alpha: 50 };
+  const view = (id: number, kind: Kind, h: number, v: number, d = h): ViewState => ({ ...base, angles: startAngles(), id, kind, h: o + h, v: o + v, d: o + d });
   if (n >= 3)
     return [view(1, "slice", 0, 1), view(2, "slice", 0, 2), view(3, "slice", 1, 2), view(4, "projection", 0, 1, 2), view(5, "histogram", 0, 1), view(6, "plot", 0, 1)];
   return [view(1, "slice", 0, 1), view(2, "histogram", 0, 1), view(3, "plot", 0, 1), view(4, "plot", 1, 0), view(5, "slice", 0, 1), view(6, "histogram", 0, 1)];
@@ -376,41 +379,6 @@ void main() {
   else o = vec4(texture(uLut, vec2(clamp(sum / float(uSteps) * uAlpha * 2.0, 0.0, 1.0), 0.5)).rgb, 1.0);
 }`;
 
-const rad = (d: number) => (d * Math.PI) / 180;
-/** Turn, tilt and roll, then flipped so that the picture of axes (across, down) looks as the image does. */
-function rotation([turn, tilt, roll]: [number, number, number]): number[] {
-  const [cy, sy, cx, sx, cz, sz] = [Math.cos(rad(turn)), Math.sin(rad(turn)), Math.cos(rad(tilt)), Math.sin(rad(tilt)), Math.cos(rad(roll)), Math.sin(rad(roll))];
-  const mul = (A: number[], B: number[]) => [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => A[i * 3] * B[j] + A[i * 3 + 1] * B[3 + j] + A[i * 3 + 2] * B[6 + j]));
-  const Ry = [cy, 0, sy, 0, 1, 0, -sy, 0, cy];
-  const Rx = [1, 0, 0, 0, cx, -sx, 0, sx, cx];
-  const Rz = [cz, -sz, 0, sz, cz, 0, 0, 0, 1];
-  const flip = [1, 0, 0, 0, -1, 0, 0, 0, -1];
-  return mul(mul(mul(Rz, Rx), Ry), flip); // row-major
-}
-
-/**
- * The angles after the mouse moves (dx, dy) pixels. The picture turns about the screen axis that is perpendicular to the
- * movement, so whatever is in front follows the mouse, however it's already turned. (Adding to turn and tilt separately
- * only does that when it hasn't been tilted: a turn is about the picture's own upright axis.)
- */
-function dragged(angles: [number, number, number], dx: number, dy: number): [number, number, number] {
-  const length = Math.hypot(dx, dy);
-  if (!length) return angles;
-  const [ux, uy] = [dy / length, dx / length];
-  const a = rad(length * 0.5); // half a degree a pixel
-  const [c, s] = [Math.cos(a), Math.sin(a)];
-  const t = 1 - c;
-  const Q = [c + t * ux * ux, t * ux * uy, s * uy, t * ux * uy, c + t * uy * uy, -s * ux, -s * uy, s * ux, c]; // about (ux, uy, 0)
-  const R = rotation(angles);
-  const next = [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => Q[i * 3] * R[j] + Q[i * 3 + 1] * R[3 + j] + Q[i * 3 + 2] * R[6 + j]));
-  // undo the flip, then read turn, tilt and roll back out of Rz·Rx·Ry
-  const M = next.map((v, k) => (k % 3 === 0 ? v : -v));
-  const sinTilt = Math.max(-1, Math.min(1, M[7]));
-  const deg = (r: number) => (r * 180) / Math.PI;
-  if (Math.abs(sinTilt) > 0.999999) return [deg(Math.atan2(M[2], M[0])), deg(Math.asin(sinTilt)), 0]; // straight up or down: roll and turn are the same turn
-  return [deg(Math.atan2(-M[6], M[8])), deg(Math.asin(sinTilt)), deg(Math.atan2(-M[1], M[4]))];
-}
-
 const SIDE = 256;
 
 /** A see-through 3D rendering of three axes (the others held at the crosshair). Values outside the brightness window vanish. */
@@ -578,11 +546,13 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
 
   const angles = useRef(view.angles);
   angles.current = view.angles;
+  const lock = useRef<Lock>("free");
+  lock.current = view.lock ?? "free";
   const drag = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
     let [x, y] = [e.clientX, e.clientY];
     const move = (m: MouseEvent) => {
-      patch({ angles: dragged(angles.current, m.clientX - x, m.clientY - y) });
+      patch({ angles: dragged(angles.current, m.clientX - x, m.clientY - y, lock.current) });
       [x, y] = [m.clientX, m.clientY];
     };
     const end = () => {
@@ -612,6 +582,13 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
   const names = ["turn", "tilt", "roll"];
   return (
     <div className="projection">
+      <div className="projection-lock" role="group" aria-label="Which way dragging turns it">
+        {([["free", "Turn freely", "Drag in any direction"], ["across", "↔ Left–right", "Dragging only turns it left and right"], ["down", "↕ Up–down", "Dragging only turns it up and down"]] as const).map(([value, label, hint]) => (
+          <button key={value} className={`btn${(view.lock ?? "free") === value ? " on" : ""}`} title={hint} aria-pressed={(view.lock ?? "free") === value} onClick={() => patch({ lock: value })}>
+            {label}
+          </button>
+        ))}
+      </div>
       <div className="projection-stage" ref={box} onMouseDown={drag} title="Drag to turn it; the wheel moves the crosshair along the depth axis">
         <canvas ref={glCanvas} />
         <canvas ref={overlay} />
@@ -638,7 +615,7 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
               <input type="range" min={-180} max={180} value={Math.round(((view.angles[i] + 180) % 360 + 360) % 360 - 180)} onChange={(e) => { const next = view.angles.slice() as [number, number, number]; next[i] = Number(e.target.value); patch({ angles: next }); }} />
             </label>
           ))}
-          <button className="btn" onClick={() => patch({ angles: [30, -25, 0] })}>Reset 3D view</button>
+          <button className="btn" onClick={() => patch({ angles: startAngles() })}>Reset 3D view</button>
         </div>
       </details>
     </div>

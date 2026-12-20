@@ -142,6 +142,9 @@
 .axis-slider b { font-weight: 600; }
 
 .projection { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #1c1c1c; }
+.projection-lock { display: flex; gap: 3px; padding: 3px 6px; background: var(--pane); border-bottom: 1px solid var(--line); }
+.projection-lock .btn { padding: 1px 8px; }
+.projection-lock .btn.on { border-color: var(--accent); background: var(--hl-block); }
 .projection-stage { flex: 1; min-height: 0; position: relative; cursor: grab; }
 .projection-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .projection-stage canvas + canvas { pointer-events: none; }

@@ -30,3 +30,8 @@ def build():
     subprocess.run([npm, "run", "build"], cwd=WEB, check=True)
     STAMP.write_text(wanted)
     return True
+
+
+def test():
+    """Run the page's own tests (web/src/*.test.ts). Call after build() returned True."""
+    subprocess.run([shutil.which("npm"), "test"], cwd=WEB, check=True)

@@ -28,7 +28,9 @@ def python_with_packages():
 
 
 if __name__ == "__main__":
-    if not webbuild.build():
+    if webbuild.build():
+        webbuild.test()  # a failing page test fails the check
+    else:
         print("npm isn't installed: the web page wasn't built or checked.")
     python = python_with_packages()
     subprocess.run([python, ROOT / "enginebuild.py"], cwd=ROOT, check=True)  # a compile error fails the check

@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "vite build"
+    "build": "vite build",
+    "test": "vitest run src/turn.test.ts"
   },
   "dependencies": {
     "openapi-fetch": "0.14.1",
@@ -12,6 +13,7 @@
   },
   "devDependencies": {
     "@vitejs/plugin-react": "5.2.0",
-    "vite": "7.3.8"
+    "vite": "7.3.8",
+    "vitest": "3.2.4"
   }
 }
