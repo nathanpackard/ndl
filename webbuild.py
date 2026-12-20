@@ -18,16 +18,27 @@ def digest():
     return h.hexdigest()
 
 
-def build():
-    """True if web/dist/ now matches the sources; False if there's no npm to build with."""
+def build(strict=False):
+    """True if web/dist/ now matches the sources; False if there's no npm to build with, or (unless strict)
+    if the build failed: starting the app mustn't depend on it, since the plain page works without it.
+    A package that can't be fetched doesn't stop a build with the ones already installed."""
     npm = shutil.which("npm")
     if not npm:
         return False
     wanted = digest()
     if STAMP.is_file() and STAMP.read_text() == wanted and (WEB / "dist" / "index.html").is_file():
         return True
-    subprocess.run([npm, "install", "--no-audit", "--no-fund"], cwd=WEB, check=True)
-    subprocess.run([npm, "run", "build"], cwd=WEB, check=True)
+    try:
+        if subprocess.run([npm, "install", "--no-audit", "--no-fund"], cwd=WEB).returncode:
+            if not (WEB / "node_modules" / ".bin" / "vite").exists():
+                raise OSError("the web page's packages couldn't be installed")
+            print("Some of the web page's packages couldn't be installed; building with those already here.", flush=True)
+        subprocess.run([npm, "run", "build"], cwd=WEB, check=True)
+    except (OSError, subprocess.CalledProcessError) as e:
+        if strict:
+            raise
+        print(f"The web page couldn't be built: {e}", flush=True)
+        return False
     STAMP.write_text(wanted)
     return True
 

@@ -68,6 +68,13 @@ def build():
 
 
 if __name__ == "__main__":
-    reason = build()
+    # run before the app starts (and by the check): the app works without the bindings, so only the check
+    # (--strict) treats a compile error as a failure
+    try:
+        reason = build()
+    except (OSError, subprocess.CalledProcessError) as e:
+        if "--strict" in sys.argv:
+            raise
+        reason = f"it failed to compile ({e})"
     if reason:
         print(f"ndl's bindings weren't built: {reason}.")
