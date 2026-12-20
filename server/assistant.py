@@ -101,6 +101,13 @@ def copy_headers(folder):
             shutil.copy(source, target)
 
 
+# kinds of work for the helpers in team/, best first (they see headers and code, never the person's images)
+TIERS = {
+    "strong": ("claude:sonnet", "anthropic:", "google:", "openai:", "ollama:qwen4", "ollama:qwen3.8", "ollama:gpt-oss", "claude:", "ollama:"),
+    "fast": ("claude:haiku", "ollama:qwen3.5", "ollama:gemma4", "claude:", "google:", "openai:", "ollama:"),
+}
+
+
 def make_assistant(context):
     folder = Path(context) if context else Path(tempfile.mkdtemp(prefix="ndl-assistant-"))
     if not context:  # nothing is ever added to a folder of the person's
@@ -120,6 +127,7 @@ def make_assistant(context):
         prompt=lambda conv: PROMPT + ("" if context else API) + (PYTHON + reference() + OPTIONS if sandbox.missing() is None else
                                        f"\nYou can't run other code here: {sandbox.missing()}. Say so when asked."),
         providers=("ollama", "claude", "anthropic", "google", "openai"),
+        tiers=TIERS, shipped_team=ROOT / "team",
         preferred=("claude:", "anthropic:", "google:", "openai:", "ollama:"),
         # the shared ways of every app's assistant (toolkit 2.8)
         suggest_models=True, app_requests=True, carry_on=True, name_note=True, feedback=True,
