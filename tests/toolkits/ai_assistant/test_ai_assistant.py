@@ -685,6 +685,19 @@ class CreatorsAnswers(unittest.TestCase):
             a = Assistant("t", workdir=lambda: folder, records=Records(lambda: folder), policy=FilesPolicy(root=lambda: folder), prompt=lambda c: "")
             self.assertEqual([m["id"] for m in a.choices()], ["ollama:qwen", "claude:sonnet"])
 
+    def test_the_creator_sets_the_order_models_are_tried_in_and_only_offered_ones_are_picked(self):
+        folder = Path(tempfile.mkdtemp())
+        every = [{"id": "ollama:qwen", "label": "q", "provider": "ollama", "sends_to": ""}, {"id": "claude:sonnet", "label": "s", "provider": "claude", "sends_to": "Anthropic"},
+                 {"id": "claude:opus", "label": "o", "provider": "claude", "sends_to": "Anthropic"}]
+        def make(**answers):
+            with mock.patch.object(limits, "answers", return_value=answers), mock.patch("server.toolkits.ai_assistant.engine.models.choices", return_value=every):
+                a = Assistant("t", workdir=lambda: folder, records=Records(lambda: folder), policy=FilesPolicy(root=lambda: folder), prompt=lambda c: "",
+                              preferred=("ollama:",))
+                return a, a.model()
+        self.assertEqual(make()[1], "ollama:qwen")                                                    # (the app's own order)
+        self.assertEqual(make(models_default="claude:opus, ollama:")[1], "claude:opus")              # (the creator's order first)
+        self.assertEqual(make(models_default="claude:opus", models_offered="ollama:, claude:sonnet")[1], "ollama:qwen")   # (not offered: never picked)
+
     def test_a_part_of_what_is_sent_can_be_fixed_by_the_creator(self):
         from server.toolkits.ai_assistant import Settings
         folder = Path(tempfile.mkdtemp())

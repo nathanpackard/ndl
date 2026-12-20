@@ -1276,7 +1276,8 @@ class Assistant:
         record = conv.record if conv else {}
         wanted = self.model_for(conv.mode if conv else mode)
         chosen = (self.settings.model_for(conv.mode if conv else mode),) if self.settings else ()
-        preferred = tuple(c for c in chosen if c) + ((f"claude:{wanted}",) if wanted else ()) + self.preferred
+        first = tuple(p.strip() for p in str(self.chosen.get("models_default") or "").split(",") if p.strip())   # the creator's order
+        preferred = tuple(c for c in chosen if c) + ((f"claude:{wanted}",) if wanted else ()) + first + self.preferred
         return models.pick(self.choices(), record.get("model"), preferred)
 
     def conversation(self, cid=None, mode=None):
