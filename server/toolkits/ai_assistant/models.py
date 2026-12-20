@@ -48,6 +48,8 @@ def _json(name):
 
 
 def owner_login():
+    if in_sandbox():   # in a sandbox: the gateway says whether this owner's login is theirs to use
+        return "claude" in gateway_providers()
     s = _json("settings.json")
     return s.get("role") == "admin" and s.get("dev_claude_login") is True and bool(shutil.which("claude"))
 
@@ -154,10 +156,18 @@ def pick(offered, chosen=None, preferred=()):
     return next((i for i in ids if i.startswith("ollama:")), ids[0] if ids else "")
 
 
+def in_sandbox():
+    """Whether this app runs in a sandbox VM (Bugalug says so: BUGALUG_SANDBOX). The owner's Claude login can't enter one: the host holds it
+    and answers as a model through the gateway, and this app's own loop runs the tools, instead of Claude Code running here."""
+    return os.environ.get("BUGALUG_SANDBOX") == "1" and bool(loop.gateway())
+
+
 def provider(model, key=None):
-    """The adapter for an id (not for "claude:", which runs through the Claude Agent SDK). `key(provider)` as in
-    choices."""
+    """The adapter for an id (for "claude:" only through the gateway; otherwise it runs through the Claude Agent SDK). `key(provider)` as
+    in choices."""
     name, model_id = model.split(":", 1)
+    if name == "claude":
+        return loop.ClaudeLogin(model_id)
     if name == "ollama":
         return ollama.Ollama(model_id, think="low" if model_id.startswith("gpt-oss") else False)
     return {"anthropic": loop.Anthropic, "google": loop.Google, "openai": loop.OpenAI}[name](model_id, (key or api_key)(name))

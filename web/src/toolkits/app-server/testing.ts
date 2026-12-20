@@ -21,6 +21,15 @@ export interface FakeRequest {
   query: URLSearchParams;
   body: any; // eslint-disable-line @typescript-eslint/no-explicit-any
 }
+// A request's body: its JSON, or its text as sent when it is not JSON (a recording, say).
+const plain = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+};
+
 type Reply = { status: number; json?: unknown } | unknown;
 type Handler = (req: FakeRequest) => Reply | Promise<Reply>;
 
@@ -48,7 +57,7 @@ export function fakeServer(routes: Record<string, Handler>) {
         const [method, pattern] = route.split(" ");
         const params = method === req.method ? match(pattern, url.pathname) : null;
         if (!params) continue;
-        const r: FakeRequest = { method, path: url.pathname, params, query: url.searchParams, body: text ? JSON.parse(text) : undefined };
+        const r: FakeRequest = { method, path: url.pathname, params, query: url.searchParams, body: text ? plain(text) : undefined };
         log.push({ ...r, route });
         const out = await handler(r);
         if (out !== null && typeof out === "object" && typeof (out as { text?: unknown }).text === "string" && "type" in (out as object)) {

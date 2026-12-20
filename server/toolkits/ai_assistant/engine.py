@@ -29,6 +29,7 @@ from types import SimpleNamespace
 from typing import Callable, Optional
 
 from . import documents as documents_mod, guard, hooks, loop, models, ollama, team
+from .rotate import rotate
 from .questions import TOLD as QUESTION_TOLD, question_cards
 from .steps import plan_steps
 from ..app_server import limits
@@ -93,7 +94,8 @@ OPT_IN = ("connections", "pieces")  # features an app turns on itself: features=
 TOLD_RULES = {"user's choice, on": (True, False), "user's choice, off": (False, False), "always on": (True, True), "never": (False, True)}
 # what the people using the app may change, as the creator's question words it (their answers keep what stays open)
 USER_CAN = {"their settings": "settings", "which model a conversation uses": "model", "what each message carries": "told",
-            "their helpers and skills": "team", "their rules and documents": "rules", "their conversations (start new, reopen)": "conversations"}
+            "their helpers and skills": "team", "their rules and documents": "rules", "their conversations (start new, reopen)": "conversations",
+            "delete their conversations and logs": "forget"}
 PROVIDERS_OF = {"on this computer": ("ollama",), "Claude login": ("claude",), "API keys": ("anthropic", "google", "openai")}
 QUEUE_LIST_THRESHOLD = 3       # more queued messages than this: suggest putting them on the backlog
 BACKGROUND_QUIET_SECONDS = 180  # after background agents finish, how long to wait for the follow-up
@@ -283,6 +285,8 @@ class Records:
         if logs is not None and rec["turns"] and not rec.get("log"):
             stamp = datetime.fromtimestamp(rec["created"]).strftime("%Y-%m-%d-%H%M")
             rec["log"] = f"{stamp}-{slug(rec['title'])}.md"
+            if any(r.get("log") == rec["log"] and r["id"] != rec["id"] for r in self.list()):
+                rec["log"] = rec["log"][:-3] + f"-{Path(rec['id']).name[-6:]}.md"   # (two begun in one minute on one subject keep their own logs)
         folder = self.folder()
         folder.mkdir(parents=True, exist_ok=True)
         tmp = folder / f"{rec['id']}.json.tmp"
@@ -292,6 +296,21 @@ class Records:
             logs.mkdir(parents=True, exist_ok=True)
             (logs / rec["log"]).write_text(self.markdown(rec), encoding="utf-8")
             self.write_index(logs)
+
+    def delete(self, cid):
+        """Remove a conversation: its record and its readable log. Returns whether there was one."""
+        cid = Path(cid).name
+        rec = self.load(cid)
+        if rec is None:
+            return False
+        logs = self.logs() if self.logs else None
+        if logs is not None and rec.get("log") and not any(r.get("log") == rec["log"] and r["id"] != cid for r in self.list()):
+            (logs / Path(rec["log"]).name).unlink(missing_ok=True)
+        (self.folder() / f"{cid}.json").unlink(missing_ok=True)
+        self.__dict__.setdefault("_seen", {}).pop(self.folder() / f"{cid}.json", None)
+        if logs is not None and logs.is_dir():
+            self.write_index(logs)
+        return True
 
     def markdown(self, rec):
         person, ai = self.names
@@ -625,7 +644,7 @@ class Conversation:
                                "message": f"{person}'s allowance for today is used up.",
                                "resets_at": a.allowance.view(person)["resets_at"]})
                     return self._done(turn, None)
-            if not model.startswith("claude:"):
+            if not model.startswith("claude:") or models.in_sandbox():   # (in a sandbox the login is a model like the rest)
                 await self._other_turn(turn, text, model)
                 return self._done(turn, None)
             if a.limit.blocked():  # don't spend a call that can't succeed
@@ -1246,7 +1265,8 @@ class Assistant:
 
     def choices(self):
         """The models this person can use in this app now."""
-        claude = bool(self.client_factory) or (AVAILABLE and (self.claude_login or models.owner_login()))
+        claude = bool(self.client_factory) or (models.owner_login() if models.in_sandbox()
+                                               else AVAILABLE and (self.claude_login or models.owner_login()))
         offered = models.choices(self.providers, claude, self.model_key, self.model_allows, self.paid_by)
         only = [p.strip() for p in str(self.chosen.get("models_offered") or "").split(",") if p.strip()]  # the creator's allow-list
         return [m for m in offered if any(m["id"].startswith(p) for p in only)] if only else offered
@@ -1274,6 +1294,18 @@ class Assistant:
                 asyncio.get_running_loop().create_task(conv.close())
             conv = self.conversations[cid] = Conversation(self, cid, mode)
         return conv
+
+    async def forget(self, cid=None):
+        """Delete one conversation (or every one, with no id) and its readable log; one that is working is stopped first.
+        Returns how many were removed."""
+        ids = [cid] if cid else [r["id"] for r in self.records.list()]
+        gone = 0
+        for one in ids:
+            conv = self.conversations.pop(one, None)
+            if conv:
+                await conv.close()
+            gone += self.records.delete(one)
+        return gone
 
     def view(self, cid):
         """A conversation for the panel: its record, which edits can still be undone, whether it's working."""
@@ -1397,7 +1429,7 @@ class Assistant:
         model = model or self.model()
         if not model:
             raise RuntimeError("There's no AI available for a read-only question.")
-        if model.startswith("claude:"):
+        if model.startswith("claude:") and not models.in_sandbox():
             return await self._ask_claude(question, root, model, system)
 
         gate = _reading_gate(root)
@@ -1446,6 +1478,7 @@ class Assistant:
         try:
             f = self.usage_log()
             f.parent.mkdir(parents=True, exist_ok=True)
+            rotate(f)    # (a log past a size is packed away first, so the new line begins a fresh one)
             with f.open("a", encoding="utf-8") as out:
                 out.write(json.dumps({"time": time.time(), "app": self.app, "context": str(self.workdir()),
                                       "conversation": conv.id, "mode": conv.mode, "model": turn.get("model") or conv.model,

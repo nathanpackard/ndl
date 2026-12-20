@@ -264,7 +264,11 @@ export interface paths {
         get: operations["view_api_assistant_conversations__cid__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Forget Conversation
+         * @description Delete a conversation and its readable log.
+         */
+        delete: operations["forget_conversation_api_assistant_conversations__cid__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -306,6 +310,26 @@ export interface paths {
         get: operations["stream_api_assistant_conversations__cid__stream_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/conversations/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Forget All
+         * @description Delete every conversation and its readable log.
+         */
+        post: operations["forget_all_api_assistant_conversations_clear_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1905,6 +1929,37 @@ export interface operations {
             };
         };
     };
+    forget_conversation_api_assistant_conversations__cid__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Done"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     send_api_assistant_conversations__cid__send_post: {
         parameters: {
             query?: never;
@@ -1969,6 +2024,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    forget_all_api_assistant_conversations_clear_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Done"];
                 };
             };
         };

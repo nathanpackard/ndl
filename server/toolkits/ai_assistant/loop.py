@@ -400,6 +400,22 @@ class Anthropic:
         return Reply(content, data.get("stop_reason", "end_turn"), data.get("usage") or {})
 
 
+class ClaudeLogin:
+    """The owner's own Claude login, in an app whose models are asked through Bugalug's gateway: the host (never the app) holds the login and
+    returns the model's reply to this conversation and these tools, as text and calls. The loop here runs the tools, behind its own gate."""
+
+    def __init__(self, model, max_tokens=8192):
+        self.model, self.max_tokens = model, max_tokens
+
+    async def complete(self, system, messages, tools):
+        body = {"model": f"claude:{self.model}", "system": system, "messages": _neutral_only(messages),
+                "tools": [{"name": t["name"], "description": t["description"], "input_schema": t["input_schema"]} for t in tools]}
+        data = await asyncio.get_running_loop().run_in_executor(None, lambda: _post(f"{gateway()}/claude/complete", body, {}))
+        content = [b if b.get("type") != "tool_use" else {"type": "tool_use", "id": b["id"], "name": b["name"], "input": b.get("input") or {}}
+                   for b in data.get("content", []) if b.get("type") in ("text", "tool_use")]
+        return Reply(content, data.get("stop", "end_turn"), data.get("usage") or {})
+
+
 class Google:
     """Gemini through Google's generative AI API (a Google API key)."""
 

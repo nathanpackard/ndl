@@ -43,7 +43,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import limits
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 HERE = ("127.0.0.1", "localhost", "::1")  # the names this computer answers to
 HOSTS_ENV = "APP_HOSTS"
 MAX_BODY = 100 * 1024 * 1024

@@ -118,6 +118,77 @@ class Base(unittest.TestCase):
         asyncio.run(go())
 
 
+class Forgetting(Base):
+    def talk(self, *ids):
+        FakeClient.scripts = [[("text", "Hello."), ("result", 0.1)] for _ in ids]
+        for cid in ids:
+            self.run_turns(self.a.conversation(cid), "Hi there")
+
+    def test_deleting_one_removes_its_record_and_its_log_and_the_index_forgets_it(self):
+        self.talk("c1", "c2")
+        log = json.loads((self.root / ".state" / "c1.json").read_text())["log"]
+        self.assertTrue((self.root / "logs" / log).is_file())
+        self.assertEqual(asyncio.run(self.a.forget("c1")), 1)
+        self.assertFalse((self.root / ".state" / "c1.json").exists())
+        self.assertFalse((self.root / "logs" / log).exists())
+        self.assertTrue((self.root / ".state" / "c2.json").is_file())
+        other = json.loads((self.root / ".state" / "c2.json").read_text())["log"]
+        self.assertNotEqual(other, log)                                   # (two begun in one minute on one subject keep their own logs)
+        self.assertTrue((self.root / "logs" / other).is_file())
+        self.assertNotIn(log, (self.root / "logs" / "index.md").read_text())
+        self.assertEqual([r["id"] for r in self.a.records.list()], ["c2"])
+        self.assertEqual(asyncio.run(self.a.forget("c1")), 0)
+
+    def test_clearing_removes_every_conversation(self):
+        self.talk("c1", "c2")
+        self.assertEqual(asyncio.run(self.a.forget()), 2)
+        self.assertEqual(self.a.records.list(), [])
+        self.assertEqual([f.name for f in (self.root / "logs").glob("*.md")], ["index.md"])
+
+    def test_an_id_cannot_reach_outside_the_conversations(self):
+        self.talk("c1")
+        (self.root / "keep.json").write_text("{}")
+        self.assertFalse(self.a.records.delete("../keep"))
+        self.assertTrue((self.root / "keep.json").exists())
+
+    def test_the_creator_decides_through_the_api(self):
+        self.talk("c1", "c2")
+        app = FastAPI()
+        app.include_router(router(self.a))
+        with TestClient(app) as http:
+            self.assertEqual(http.delete("/api/assistant/conversations/c1").status_code, 200)
+            self.assertEqual(http.delete("/api/assistant/conversations/c1").status_code, 404)
+            self.a.user_can = self.a.user_can - {"forget"}
+            self.assertEqual(http.delete("/api/assistant/conversations/c2").status_code, 403)
+            self.assertEqual(http.post("/api/assistant/conversations/clear").status_code, 403)
+            self.assertEqual([r["id"] for r in self.a.records.list()], ["c2"])
+            self.a.user_can = self.a.user_can | {"forget"}
+            self.assertEqual(http.post("/api/assistant/conversations/clear").json()["message"], "Deleted 1.")
+
+
+class LogsStayBounded(Base):
+    def test_a_usage_log_past_its_size_is_packed_away_whole_and_a_fresh_one_begins(self):
+        import gzip
+        from server.toolkits.ai_assistant import rotate as rot
+        log = self.home / "usage.jsonl"
+        log.write_text('{"n": 1}\n' * 50)
+        self.assertIsNone(rot.rotate(log, max_bytes=10_000))
+        made = rot.rotate(log, max_bytes=100)
+        self.assertFalse(log.exists())
+        self.assertEqual(gzip.open(made, "rt").read(), '{"n": 1}\n' * 50)
+        self.assertEqual(oct(made.stat().st_mode & 0o777), "0o600")
+        log.write_text('{"n": 2}\n' * 50)
+        self.assertNotEqual(rot.rotate(log, max_bytes=100), made)     # (a second archive in the same second is another file)
+
+    def test_a_turn_rotates_the_usage_log_it_wrote_to(self):
+        from server.toolkits.ai_assistant import rotate as rot
+        (self.home / "usage.jsonl").write_text("x" * (rot.MAX_BYTES + 1))
+        FakeClient.scripts = [[("text", "Hello."), ("result", 0.1)]]
+        self.run_turns(self.a.conversation("c1"), "Hi")
+        self.assertEqual(len(list(self.home.glob("usage-*.jsonl.gz"))), 1)
+        self.assertLess((self.home / "usage.jsonl").stat().st_size, 1000)
+
+
 class Conversations(Base):
     def test_a_turn_is_recorded_logged_and_counted(self):
         FakeClient.scripts = [[("text", "Here's a thought."), ("result", 0.25)]]

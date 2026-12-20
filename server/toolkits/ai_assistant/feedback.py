@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from .hooks import ExtraTool
+from .rotate import rotate
 
 NAME = "send_feedback"
 MAX_CHARS = 1000
@@ -36,6 +37,7 @@ def tool(app, version):
         line = {"time": time.time(), "app": app, "toolkit": "ai-assistant", "version": version, "about": about, "what": text}
         f = file()
         f.parent.mkdir(parents=True, exist_ok=True)
+        rotate(f)
         with f.open("a", encoding="utf-8") as out:
             out.write(json.dumps(line) + "\n")
         return "Thanks: your note was logged where Bugalug's maker can read it."

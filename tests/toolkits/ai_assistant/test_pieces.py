@@ -142,6 +142,7 @@ class ThroughTheGateway(unittest.TestCase):
         import threading
         from unittest import mock
         self.seen = []
+        self.offered = ["anthropic", "local"]
         outer = self
 
         class Fake(http.server.BaseHTTPRequestHandler):
@@ -154,11 +155,15 @@ class ThroughTheGateway(unittest.TestCase):
 
             def do_GET(self):
                 outer.seen.append(("GET", self.path, dict(self.headers)))
-                self.reply({"providers": ["anthropic", "local"]} if self.path.endswith("/providers") else {"models": [], "data": []})
+                self.reply({"providers": outer.offered} if self.path.endswith("/providers") else {"models": [], "data": []})
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 outer.seen.append(("POST", self.path, dict(self.headers), json.loads(body)))
+                if self.path.endswith("/claude/complete"):
+                    return self.reply({"content": [{"type": "text", "text": "from the login"},
+                                                   {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "a.md"}, "extra": 1}],
+                                       "stop": "tool_use", "usage": {"input_tokens": 7, "output_tokens": 2}})
                 self.reply({"content": [{"type": "text", "text": "hi"}], "stop_reason": "end_turn", "usage": {}})
 
             def log_message(self, *a):
@@ -205,6 +210,34 @@ class ThroughTheGateway(unittest.TestCase):
 
     def test_models_on_this_computer_go_through_it_too(self):
         self.assertEqual(ollama.server(), self.base + "/local")
+
+    def test_in_a_sandbox_the_owners_claude_login_is_a_model_the_host_answers_and_only_when_the_gateway_offers_it(self):
+        os.environ["BUGALUG_SANDBOX"] = "1"
+        self.addCleanup(os.environ.pop, "BUGALUG_SANDBOX", None)
+        models._gateway_providers.update(at=0.0, names=())
+        self.assertFalse(models.owner_login())                                      # the host doesn't offer it
+        self.offered = ["anthropic", "claude"]
+        models._gateway_providers.update(at=0.0, names=())
+        self.assertTrue(models.owner_login())
+        ids = [c["id"] for c in models.choices(("claude",), True)]
+        self.assertIn("claude:sonnet", ids)
+        reply = asyncio.run(models.provider("claude:sonnet").complete("be brief", [{"role": "user", "content": "hi"}],
+                                                                       [{"name": "Read", "description": "d", "input_schema": {"type": "object"}}]))
+        post = next(s for s in self.seen if s[0] == "POST")
+        self.assertEqual(post[1], "/t/TOKEN/claude/complete")
+        self.assertEqual(post[3]["model"], "claude:sonnet")
+        self.assertEqual(post[3]["tools"][0]["name"], "Read")
+        self.assertNotIn("authorization", {k.lower() for k in post[2]})              # no login, no key, nothing from the app
+        self.assertEqual(reply.content[0], {"type": "text", "text": "from the login"})
+        self.assertEqual(reply.content[1], {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "a.md"}})
+        self.assertEqual(reply.stop, "tool_use")
+
+    def test_outside_a_sandbox_the_login_is_claude_codes_own_and_the_gateway_is_not_asked_for_it(self):
+        os.environ.pop("BUGALUG_SANDBOX", None)
+        self.offered = ["claude"]
+        models._gateway_providers.update(at=0.0, names=())
+        self.assertFalse(models.in_sandbox())
+        self.assertFalse(models.owner_login())                                      # settings.json says no here
 
     def test_without_a_gateway_only_the_operators_environment_is_used(self):
         os.environ.pop("BUGALUG_AI_URL")

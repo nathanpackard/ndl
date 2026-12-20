@@ -39,7 +39,7 @@ from .settings import Settings
 from .policy import EDIT_TOOLS, READ_TOOLS, Allow, Ask, Deny, FilesPolicy, Hold, diff_html_to_text, edit_preview, word_diff_html
 from .shell import command_refusal
 
-VERSION = "2.27.0"
+VERSION = "2.39.0"
 HERE = ("127.0.0.1", "localhost", "::1")
 CONTEXT_HEADER = "x-assistant-context"
 
@@ -654,6 +654,20 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
                 c.unsubscribe(q)
 
         return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+    @r.delete("/conversations/{cid}", response_model=Done)
+    async def forget_conversation(cid: str, a: Assistant = Depends(pick)) -> Done:
+        """Delete a conversation and its readable log."""
+        fixed(a, "forget")
+        if not await a.forget(cid):
+            raise HTTPException(404, "There's no such conversation.")
+        return Done(message="Deleted.")
+
+    @r.post("/conversations/clear", response_model=Done)
+    async def forget_all(a: Assistant = Depends(pick)) -> Done:
+        """Delete every conversation and its readable log."""
+        fixed(a, "forget")
+        return Done(message=f"Deleted {await a.forget()}.")
 
     @r.post("/conversations/{cid}/interrupt", response_model=Done)
     async def interrupt(cid: str, a: Assistant = Depends(pick)) -> Done:

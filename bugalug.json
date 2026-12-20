@@ -21,9 +21,9 @@
   ],
   "toolkits": {
     "app-server": {
-      "version": "1.2.0",
+      "version": "1.2.1",
       "scope": "builtin",
-      "hash": "8da7ea604cefaab1",
+      "hash": "0bb6045907083e26",
       "answers": {},
       "python": [
         "fastapi",
@@ -39,9 +39,9 @@
       "python": []
     },
     "ai-assistant": {
-      "version": "2.36.1",
+      "version": "2.39.0",
       "scope": "builtin",
-      "hash": "1d0c75037af47418",
+      "hash": "036687e071b96e17",
       "answers": {
         "name": "Assistant",
         "models": [
