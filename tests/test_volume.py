@@ -224,6 +224,7 @@ class Code(unittest.TestCase):
             self.assertEqual(reply.status_code, 400, code)
             self.assertIn(say, reply.json()["detail"])
 
+    @unittest.skipIf(sandbox.in_vm(), "in a VM the VM is the fence (Bugalug's own tests prove that one)")
     def test_it_can_reach_nothing(self):
         mine = Path(__file__).resolve()
         reply = self.run_code(f"""
