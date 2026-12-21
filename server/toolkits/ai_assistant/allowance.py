@@ -14,6 +14,9 @@ from typing import Callable, Optional
 DAY = 24 * 3600
 
 
+from .settings import as_path
+
+
 class Allowance:
     def __init__(self, file: Callable[[], Path], daily_usd: float, who: Optional[Callable] = None):
         self.file, self.daily_usd = file, float(daily_usd)
@@ -21,7 +24,7 @@ class Allowance:
 
     def _lines(self):
         try:
-            return [json.loads(l) for l in Path(self.file()).read_text(encoding="utf-8").splitlines() if l.strip()]
+            return [json.loads(l) for l in as_path(self.file()).read_text(encoding="utf-8").splitlines() if l.strip()]
         except (OSError, json.JSONDecodeError):
             return []
 
@@ -41,7 +44,7 @@ class Allowance:
     def add(self, person, usd, now=None):
         if usd <= 0:
             return
-        f = Path(self.file())
+        f = as_path(self.file())
         f.parent.mkdir(parents=True, exist_ok=True)
         with f.open("a", encoding="utf-8") as out:
             out.write(json.dumps({"time": now or time.time(), "person": person, "usd": round(usd, 6)}) + "\n")

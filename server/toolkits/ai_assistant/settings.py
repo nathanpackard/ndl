@@ -21,6 +21,11 @@ TOLD = ("context", "news", "actions")  # what the person can switch off in what 
 LIMITS = {"max_per_run": (1, 50, int), "budget_per_task": (0.25, 50.0, float)}
 
 
+def as_path(p):
+    """A file of this computer, or one in a granted folder (an app in a sandbox: the contexts toolkit's `Folder`, which acts as a `Path` does)."""
+    return p if hasattr(p, "with_name") and hasattr(p, "read_text") and not isinstance(p, (str, Path)) else Path(p)
+
+
 class Settings:
     def __init__(self, file: Callable[[], Path], categories: dict = None, interactive: dict = None, unattended: dict = None,
                  uses: dict = None, suggest_models=True, auto_continue=True, ask_first=True, max_per_run=5, budget_per_task=3.0):
@@ -38,7 +43,7 @@ class Settings:
 
     def load(self):
         try:
-            saved = json.loads(Path(self.file()).read_text(encoding="utf-8"))
+            saved = json.loads(as_path(self.file()).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             saved = {}
         if not isinstance(saved, dict):
@@ -78,7 +83,7 @@ class Settings:
             if k in (new or {}):
                 s[k] = max(low, min(high, kind(new[k])))
         s["told"].update({k: bool(v) for k, v in ((new or {}).get("told") or {}).items() if k in TOLD})
-        f = Path(self.file())
+        f = as_path(self.file())
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps(s, indent=1) + "\n", encoding="utf-8")
         return s
@@ -86,7 +91,7 @@ class Settings:
     def explicit_told(self):
         """The parts of what a message carries that the person has set themselves (the rest is the creator's or the default)."""
         try:
-            saved = json.loads(Path(self.file()).read_text(encoding="utf-8"))
+            saved = json.loads(as_path(self.file()).read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             return {}
         told = saved.get("told") if isinstance(saved, dict) else None

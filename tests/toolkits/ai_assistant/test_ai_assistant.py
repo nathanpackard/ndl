@@ -1961,3 +1961,47 @@ class InTheDataSpace(unittest.TestCase):
         p = on_folder(self.folder, "k", app="demo")
         self.assertEqual(p.records().real, Path(self.tmp.name) / "assistant" / "conversations")
         self.assertFalse(str(p.settings()).startswith(self.tmp.name))
+
+
+class FilesInTheDataSpace(unittest.TestCase):
+    """A file kept in a granted folder (not a `Path`): the settings and the allowance work there too."""
+
+    class Reached:
+        store = {}
+
+        def __init__(self, *parts):
+            self.parts = parts
+        name = property(lambda s: s.parts[-1])
+        parent = property(lambda s: type(s)(*s.parts[:-1]))
+        def __truediv__(self, o): return type(self)(*self.parts, o)
+        def with_name(self, n): return type(self)(*self.parts[:-1], n)
+        def is_file(self): return self.parts in self.store
+        def read_text(self, encoding="utf-8"):
+            if self.parts not in self.store:
+                raise FileNotFoundError(self.parts)
+            return self.store[self.parts]
+        def write_text(self, text, encoding="utf-8"): self.store[self.parts] = text
+        def mkdir(self, parents=False, exist_ok=False): pass
+        def replace(self, other): self.store[other.parts] = self.store.pop(self.parts)
+        def open(self, mode="r", encoding="utf-8"):
+            outer = self
+
+            class W:
+                def __enter__(s): return s
+                def __exit__(s, *a): pass
+                def write(s, text): outer.store[outer.parts] = outer.store.get(outer.parts, "") + text
+            return W()
+
+    def test_the_settings_are_saved_and_read_back(self):
+        from server.toolkits.ai_assistant import Settings
+        self.Reached.store = {}
+        s = Settings(lambda: self.Reached("p", "settings.json"), uses={"chat": "Conversations"})
+        s.save({"models": {"chat": "ollama:x"}})
+        self.assertEqual(s.load()["models"]["chat"], "ollama:x")
+
+    def test_the_allowance_is_kept_and_counted(self):
+        from server.toolkits.ai_assistant import Allowance
+        self.Reached.store = {}
+        a = Allowance(lambda: self.Reached("p", "spent.jsonl"), 5.0)
+        a.add("me", 1.5)
+        self.assertEqual(round(a.spent("me"), 2), 1.5)
