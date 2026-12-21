@@ -105,6 +105,38 @@ class Asking(unittest.TestCase):
         with self.assertRaisesRegex(ask.Unanswered, "no model called nope here"):
             ask.pick("nope")
 
+    def test_an_online_model_answers_to_a_schema_through_its_provider_and_is_asked_again_when_the_answer_is_not_usable(self):
+        from server.toolkits.ai_assistant import loop, models
+
+        class Provider:
+            def __init__(self, said):
+                self.said, self.seen = list(said), []
+
+            async def complete(self, system, messages, tools):
+                self.seen.append((system, messages, tools))
+                return loop.Reply([{"type": "text", "text": self.said.pop(0)}])
+        schema = {"type": "object", "properties": {"title": {"type": "string"}}, "required": ["title"]}
+        provider = Provider(['Sure! not json', '```json\n{"title": "Kite"}\n```'])
+        with mock.patch.object(models, "provider", lambda model: provider):
+            self.assertEqual(ask.ask("a title", system="You write.", schema=schema, model="claude:sonnet"), {"title": "Kite"})
+        self.assertIn('"required": ["title"]', provider.seen[0][0])                         # (the schema goes in the words)
+        self.assertEqual(provider.seen[0][2], [])                                            # (no tools)
+        self.assertEqual(len(provider.seen), 2)
+        self.assertIn("not usable", provider.seen[1][1][-1]["content"][0]["text"])
+        with mock.patch.object(models, "provider", lambda model: Provider(['{"other": 1}', '{"other": 1}'])), self.assertRaises(ask.Unanswered):
+            ask.ask("x", schema=schema, model="openai:gpt-4o")                               # (a required field missing, twice)
+        with self.assertRaisesRegex(ask.Unanswered, "this computer only"):
+            ask.ask("what is this?", images=[b"x"], model="claude:sonnet")                  # (pictures never leave this computer)
+        self.assertEqual(ask.pick("claude:sonnet"), "claude:sonnet")                        # (named by the app: no look at Ollama)
+
+    def test_the_online_models_a_person_has_are_listed_for_planning_best_first(self):
+        from server.toolkits.ai_assistant import models
+        offered = [{"id": "claude:haiku"}, {"id": "claude:opus"}, {"id": "claude:sonnet"}, {"id": "google:gemini"}, {"id": "claude:"}]
+        with mock.patch.object(models, "choices", lambda **k: offered), mock.patch.object(models, "owner_login", lambda: True):
+            self.assertEqual(ask.online(), ["claude:sonnet", "claude:opus", "google:gemini", "claude:haiku"])
+        with mock.patch.object(models, "choices", side_effect=OSError("no gateway")):
+            self.assertEqual(ask.online(), [])
+
     def test_with_no_model_it_says_so(self):
         with mock.patch.object(ollama, "installed", lambda: []), self.assertRaisesRegex(ask.Unanswered, "no model here"):
             ask.ask("x")

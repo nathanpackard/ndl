@@ -44,6 +44,24 @@ def call(path, body=None, timeout=5):
 
 _listed = {"at": 0.0, "from": None, "models": []}
 _tools = {}  # name → can it call tools (a coding assistant is nothing without them)
+_abilities = {}  # name → what /api/show says it can do: {"tools", "vision", "long", ...}
+LONG = 32768     # a context at least this many tokens is "long" (a whole chapter, or a film's script, at once)
+
+
+def abilities(name):
+    """What a model here can do, from what Ollama says of it: "tools", "vision", "embedding" (as it names them), and "long" for a context
+    of at least `LONG` tokens. Empty when Ollama can't say."""
+    if name not in _abilities:
+        try:
+            shown = call("/api/show", {"model": name})
+        except (OSError, ValueError):
+            return frozenset()
+        found = set(shown.get("capabilities", []))
+        if any(k.endswith(".context_length") and isinstance(v, int) and v >= LONG for k, v in (shown.get("model_info") or {}).items()):
+            found.add("long")
+        _abilities[name] = frozenset(found)
+        _tools[name] = "tools" in found
+    return _abilities[name]
 
 
 def installed():
@@ -60,12 +78,9 @@ def installed():
             continue  # runs on Ollama's servers, not here
         if "/" in name and name.split("/", 1)[1] in names:
             continue  # a program's own copy ("its-name/model") of a model that's listed already
-        if name not in _tools:
-            try:
-                _tools[name] = "tools" in call("/api/show", {"model": name}).get("capabilities", [])
-            except (OSError, ValueError):
-                continue
-        if _tools[name]:
+        if name not in _tools and not abilities(name):
+            continue
+        if _tools.get(name):
             models.append(name)
     models.sort(key=lambda n: next((i for i, p in enumerate(PREFERRED) if n.startswith(p)), len(PREFERRED)))
     _listed.update({"at": time.time(), "from": server(), "models": models})

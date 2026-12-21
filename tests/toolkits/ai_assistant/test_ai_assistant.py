@@ -743,6 +743,32 @@ class CreatorsAnswers(unittest.TestCase):
         only = make(local + cloud, models_offered="ollama:")                           # a model the creator did not offer is never used
         self.assertEqual(only.tier_model("strong"), "ollama:qwen")
 
+    def test_a_kind_of_work_skips_models_that_cannot_do_it_and_says_when_none_can(self):
+        from server.toolkits.ai_assistant import models as models_mod, ollama as ollama_mod
+        folder = Path(tempfile.mkdtemp())
+        offered = [{"id": "ollama:text", "label": "t", "provider": "ollama", "sends_to": ""},
+                   {"id": "ollama:eyes", "label": "e", "provider": "ollama", "sends_to": ""}]
+        seen = {"text": frozenset({"completion", "tools"}), "eyes": frozenset({"completion", "tools", "vision", "long"})}
+
+        def make(only, **answers):
+            with mock.patch.object(limits, "answers", return_value=answers):
+                a = Assistant("t", workdir=lambda: folder, records=Records(lambda: folder), policy=FilesPolicy(root=lambda: folder), prompt=lambda c: "",
+                              tiers={"look": ("ollama:",), "plain": ("ollama:",)}, tiers_need={"look": ("vision",)})
+            a.choices = lambda: [m for m in offered if m["id"] in only]
+            return a
+        with mock.patch.object(ollama_mod, "abilities", lambda name: seen[name]):
+            self.assertEqual(models_mod.can("ollama:text"), frozenset({"tools", "schema"}))                    # (it does not see)
+            self.assertEqual(models_mod.can("ollama:eyes"), frozenset({"tools", "vision", "schema", "long"}))
+            self.assertEqual(models_mod.can("claude:sonnet"), frozenset(models_mod.CAN))                       # (online models: all)
+            both = make({"ollama:text", "ollama:eyes"})
+            self.assertEqual((both.tier_model("look"), both.tier_model("plain")), ("ollama:eyes", "ollama:text"))   # (the one that sees, even if second)
+            blind = make({"ollama:text"})
+            self.assertEqual((blind.tier_model("look"), blind.tier_model("plain")), ("", "ollama:text"))
+            self.assertEqual(blind.tier_gaps(), [("look", ("vision",))])                                        # (said before a task fails)
+            self.assertEqual(both.tier_gaps(), [])
+            wants = make({"ollama:text", "ollama:eyes"}, models_needs="plain=long; look=")                      # (the creator's own needs win)
+            self.assertEqual((wants.tier_model("plain"), wants.tier_model("look")), ("ollama:eyes", "ollama:text"))
+
     def test_the_app_ships_a_team_and_the_projects_own_files_win(self):
         from server.toolkits.ai_assistant import team as team_mod
         project, shipped = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())

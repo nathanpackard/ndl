@@ -156,6 +156,21 @@ def pick(offered, chosen=None, preferred=()):
     return next((i for i in ids if i.startswith("ollama:")), ids[0] if ids else "")
 
 
+# What a model can do, by the words tasks ask for. The online models here all do the first four; speech (hearing audio) none of them is
+# used for through this toolkit. A model on this computer says for itself (Ollama's own list).
+CAN = ("tools", "vision", "schema", "long")
+
+
+def can(model):
+    """The set of things a model can do: `CAN` words. A model on this computer: what Ollama says of it (structured output, "schema", it
+    always does). Anything else (a name nobody here knows) is assumed to do them all, so an app is not stopped by a name it can't judge."""
+    provider, _, mid = normalize(model).partition(":")
+    if provider == "ollama":
+        found = ollama.abilities(mid)
+        return frozenset(c for c in CAN if c in found or c == "schema") if found else frozenset()
+    return frozenset(CAN)
+
+
 def in_sandbox():
     """Whether this app runs in a sandbox VM (Bugalug says so: BUGALUG_SANDBOX). The owner's Claude login can't enter one: the host holds it
     and answers as a model through the gateway, and this app's own loop runs the tools, instead of Claude Code running here."""

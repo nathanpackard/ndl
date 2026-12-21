@@ -119,7 +119,7 @@ describe("AssistantPanel", () => {
     });
     const run = vi.fn();
     const redraw = { name: "redraw", description: "Draw a shot again.", fields: { shot: "number" }, describe: () => "Redraw shot 2", preview: () => "draw(shot=2)\nsave()", run };
-    render(<AssistantPanel contextId="kite" context={() => "The storyboard: a kite."} actions={[redraw]} />);
+    render(<><button disabled>Approve</button><AssistantPanel contextId="kite" context={() => "The storyboard: a kite."} actions={[redraw]} /></>);
     const model = await screen.findByLabelText("Model");
     expect((model as HTMLSelectElement).value).toBe("ollama:qwen");
     await userEvent.selectOptions(model, "claude:sonnet");
@@ -130,6 +130,8 @@ describe("AssistantPanel", () => {
     const sent = server.calls("POST /api/assistant/conversations/{cid}/send")[0].body;
     expect(sent.model).toBe("claude:sonnet");
     expect(sent.context).toContain("The storyboard: a kite.");
+    expect(sent.context).toContain("What is on the screen right now:");
+    expect(sent.context).toContain("Buttons switched off: Approve.");
     expect(sent.context).toContain("redraw: Draw a shot again.");
     expect(run).not.toHaveBeenCalled();
     expect(screen.getByText(/draw\(shot=2\)/).textContent).toBe("draw(shot=2)\nsave()"); // all of it, before Apply
@@ -445,12 +447,13 @@ describe("AssistantPanel", () => {
       "GET /api/assistant/conversations/{cid}": () => ({ id: "c1", title: "t", mode: "chat", busy: false, queue: [], turns: [] }),
     });
     const act = [{ name: "redraw", description: "Draw a shot again.", fields: { shot: "number" }, describe: () => "Redraw", run: vi.fn() }];
-    render(<AssistantPanel context={() => "SECRET PAGE"} actions={act} />);
+    render(<><button>Page button</button><AssistantPanel context={() => "SECRET PAGE"} actions={act} /></>);
     await userEvent.type(await screen.findByPlaceholderText(/./), "hello");
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(server.calls("POST /api/assistant/conversations/{cid}/send").length).toBe(1));
     const sent = server.calls("POST /api/assistant/conversations/{cid}/send")[0].body;
     expect(sent.context).not.toContain("SECRET PAGE");
+    expect(sent.context).not.toContain("Page button");                  // (what is on the screen is the page's too: under the same switch)
     expect(sent.context).not.toContain("redraw");
     await openSent();
     expect(screen.queryByText("SECRET PAGE")).toBeNull();

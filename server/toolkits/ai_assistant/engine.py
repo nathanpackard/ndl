@@ -1025,7 +1025,7 @@ class Assistant:
                  secret_patterns=(), report_style=False, carry_on=False, allowance=None, place=None,
                  watch=None, validate=None, suggest_models=False, app_requests=False,
                  name_note=False, settings=None, claude_login=False, feedback=False, documents=None, learn_note="",
-                 tiers=None, shipped_team=None):
+                 tiers=None, shipped_team=None, tiers_need=None):
         self.app, self.workdir, self.records, self.policy, self.prompt = app_id, workdir, records, policy, prompt
         self.default_name = name   # a string, or a function returning one (see `name`)
         self.modes = dict(modes or {"chat": "Conversation"})
@@ -1037,6 +1037,7 @@ class Assistant:
         self.describe = describe or (lambda name, inp: describe_tool(name, inp, place))
         self.suggest_models, self.app_requests, self.name_note = suggest_models, app_requests, name_note
         self.tiers_default = {k: tuple(v) for k, v in (tiers or {}).items()}   # tier name -> model-id starts, best first (see tiers())
+        self.tiers_need = {k: tuple(v) for k, v in ({"vision": ("vision",)} | (tiers_need or {})).items()}   # tier -> what a model must be able to do
         self.shipped_team = shipped_team       # the app's own helpers and skills (a folder, or a function returning one): a new project starts with them
         self.claude_login = claude_login   # the app is run by its owner, who may use their own Claude login (models.py)
         self.settings = settings   # the person's AI settings (settings.py): they decide, and can change them as it runs
@@ -1283,14 +1284,30 @@ class Assistant:
                 out[name.strip()] = starts
         return out
 
+    def needs(self):
+        """{tier: what a model must be able to do}: the app's, with the creator's own on top ("vision=vision; strong=tools,long")."""
+        out = dict(self.tiers_need)
+        for part in str(self.chosen.get("models_needs") or "").replace("\n", ";").split(";"):
+            name, _, words = part.partition("=")
+            words = tuple(w.strip() for w in words.split(",") if w.strip() in models.CAN)
+            if name.strip():
+                out[name.strip()] = words
+        return out
+
     def tier_model(self, tier):
-        """The model a tier resolves to for this person now: the first of its list that is offered, else "" (it is not available)."""
+        """The model a tier resolves to for this person now: the first of its list that is offered and can do what the tier needs (a
+        `vision` tier needs a model that sees), else "" (it is not available)."""
         ids = [c["id"] for c in self.choices()]
+        need = set(self.needs().get(tier, ()))
         for start in self.tiers().get(tier, ()):
-            found = next((i for i in ids if i.startswith(start)), None)
+            found = next((i for i in ids if i.startswith(start) and need <= models.can(i)), None)
             if found:
                 return found
         return ""
+
+    def tier_gaps(self):
+        """[(tier, what it needs)] for each kind of work no model this person has can do: said before a task fails halfway."""
+        return [(t, self.needs().get(t, ())) for t in self.tiers() if not self.tier_model(t)]
 
     def helper_model(self, wanted, current):
         """The model a helper runs on. Its `model` line may be a tier ("strong"), the start of a model id ("ollama:qwen"), or empty or
