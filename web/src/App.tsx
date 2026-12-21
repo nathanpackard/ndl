@@ -63,6 +63,8 @@ export function App() {
   const [tool, setTool] = useState<Tool>("pointer");
   const [hover, setHover] = useState("");
   const [error, setError] = useState("");
+  const [saved, setSaved] = useState("");              // the last file saved into the app's folder
+  const [folder, setFolder] = useState(false);         // whether the owner gave this app a folder to save into
   const [busy, setBusy] = useState(false);
   const [options, setOptions] = useState<Options | null>(null);
   const [groups, setGroups] = useState<Group[]>([]);
@@ -99,6 +101,10 @@ export function App() {
     api.GET("/api/volume/options").then(({ data }) => data && setOptions(data));
     api.GET("/api/volume/operations").then(({ data }) => data && setGroups(data));
   }, [show]);
+
+  useEffect(() => {
+    fetch("/api/volume/folder").then((r) => r.json()).then((f) => setFolder(!!f.available)).catch(() => setFolder(false));
+  }, []);
 
   useEffect(() => localStorage.setItem("ndl.layout", JSON.stringify({ layout, views })), [layout, views]);
 
@@ -182,6 +188,17 @@ export function App() {
     URL.revokeObjectURL(a.href);
   };
 
+  /** Save into the folder the owner gave this app (kept by Bugalug, never replacing a file), instead of a download. */
+  const saveToFolder = async (format: string) => {
+    setError("");
+    setSaved("");
+    const name = (info?.history[0] ?? "volume").replace(/^opened /, "").replace(/\.[^.]*$/, "");
+    const reply = await fetch(`/api/volume/save?format=${format}&name=${encodeURIComponent(name)}`, { method: "POST" });
+    const body = await reply.json().catch(() => null);
+    if (!reply.ok) return setError(problem(body));
+    setSaved(`Saved ${body.name} in your folder.`);
+  };
+
   const draft = useCallback((title: string, program: string) => {
     setCode(`# ${title}\n${program}`);
     setDialog({ kind: "script" });
@@ -221,6 +238,7 @@ export function App() {
         { label: "New", items: [{ label: "Noisy sphere…", run: () => setDialog({ kind: "operation", op: sphere, run: (v) => run({ op: "sphere", size: Number(v.size ?? 64), noise: Number(v.noise ?? 40) }) }) }] },
         { rule: true },
         { label: "Save as", items: SAVE_AS.map((f) => ({ label: `.${f}`, run: () => saveAs(f), disabled: !info || busy })) },
+        ...(folder ? [{ label: "Save to my folder", items: SAVE_AS.map((f) => ({ label: `.${f}`, run: () => saveToFolder(f), disabled: !info || busy })) }] : []),
       ],
     },
     {
@@ -344,6 +362,7 @@ export function App() {
           <span className="grow" />
           <span className="info">{busy ? "Working…" : info ? `${info.shape.join("×")}  ${info.dtype}${info.reference ? "  (+ second image)" : ""}` : "Loading…"}</span>
         </div>
+        {saved && <p className="alert" role="status">{saved} <button className="link" onClick={() => setSaved("")}>Dismiss</button></p>}
         {error && <p className="alert" role="alert">{error} <button className="link" onClick={() => setError("")}>Dismiss</button></p>}
         {info && !engine && <p className="alert">ndl's filters are off: they couldn't be built. They need a C++ compiler and Python's development headers.</p>}
         <div className={`workspace ${layout}`}>

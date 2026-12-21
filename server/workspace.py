@@ -3,6 +3,8 @@
 The operations have limits on every value: they keep bad sizes away from the C++ code (and keep each step
 reasonably quick). Anything else is Python the person reads and applies, run in a sandbox (server/sandbox.py)."""
 
+import os
+import re
 import struct
 import threading
 from pathlib import Path
@@ -32,6 +34,14 @@ class Blur(BaseModel):
 class Median(BaseModel):
     op: Literal["median_filter"]
     radius: int = Field(1, ge=1, le=2)
+
+
+class SaveTarget(BaseModel):
+    available: bool = Field(description="whether the owner gave this app a folder to save results into")
+
+
+class Saved(BaseModel):
+    name: str = Field(description="the file's name in that folder")
 
 
 class Threshold(BaseModel):
@@ -248,6 +258,24 @@ def operation_list():
     return out
 
 
+def results_folder():
+    """The folder the owner gave this app for what it makes (`results`), reached through Bugalug, or None when there isn't one (a download is
+    all there is then)."""
+    if "results" not in os.environ.get("BUGALUG_FOLDERS", "").split(","):
+        return None
+    from server.toolkits.contexts.folder_client import Folder
+    return Folder("results")
+
+
+def free_name(folder, stem, kind):
+    """A file name for a saved result that is not taken: `stem.kind`, then `stem-2.kind`, … (nothing is ever replaced)."""
+    stem = re.sub(r"[^\w.-]+", "_", stem).strip("._")[:80] or "volume"
+    name, n = f"{stem}.{kind}", 2
+    while (folder / name).exists():
+        name, n = f"{stem}-{n}.{kind}", n + 1
+    return name
+
+
 def _answer(do):
     try:
         return do()
@@ -308,5 +336,24 @@ def volume_router(workspace):
         data = _answer(lambda: workspace.export(format))
         return Response(data, media_type="application/octet-stream",
                         headers={"Content-Disposition": f'attachment; filename="volume.{format}"'})
+
+    @r.get("/folder", response_model=SaveTarget)
+    def folder() -> SaveTarget:
+        """Whether there is a folder to save into (the owner grants one on the coding page)."""
+        return SaveTarget(available=results_folder() is not None)
+
+    @r.post("/save", response_model=Saved)
+    def save(format: Literal["npy", "raw", "nrrd", "png", "bmp", "mp4"] = "npy", name: str = "volume") -> Saved:
+        """Save the result into the folder the owner gave this app, as a new file."""
+        target = results_folder()
+        if target is None:
+            raise HTTPException(409, "There's no folder to save into yet: grant one for this app on its coding page.")
+        data = _answer(lambda: workspace.export(format))
+        file = free_name(target, name, format)
+        try:
+            (target / file).write_bytes(data)
+        except OSError as e:
+            raise HTTPException(507, str(e))
+        return Saved(name=file)
 
     return r

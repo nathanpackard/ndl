@@ -76,6 +76,27 @@
           "a model on this computer"
         ]
       }
+    },
+    "contexts": {
+      "version": "1.8.0",
+      "scope": "builtin",
+      "hash": "3da8ad118295ba09",
+      "answers": {
+        "noun": "result",
+        "folder": ".ndl",
+        "starter": "empty",
+        "versions": false
+      },
+      "python": [],
+      "reach": {
+        "network": [
+          "api.github.com",
+          "github.com"
+        ],
+        "programs": [
+          "git"
+        ]
+      }
     }
   },
   "capabilities": {
@@ -122,5 +143,14 @@
   "prepare_unless": [
     "native/build/built-from",
     "web/dist/index.html"
-  ]
+  ],
+  "folders": {
+    "results": {
+      "about": "What you make in ndl: images, volumes and videos you save from it.",
+      "access": "write",
+      "delete": true,
+      "quota_mb": 0,
+      "suggest": "~/Documents/Bugalug/ndl"
+    }
+  }
 }
