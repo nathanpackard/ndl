@@ -21,6 +21,10 @@ def assistant_for(key):                      # one per film, book, … (or make 
 app.include_router(router(assistant_for))
 ```
 
+**In a sandbox** the project may be a `Folder` (the contexts toolkit's client for the person's data space), which file tools cannot open. Use
+`place = on_folder(folder, key, app="my-app")` and pass `place.work` as `workdir` and `FilesPolicy(root=...)`, `Records(place.records)`,
+`Settings(place.settings)`. On this computer it changes nothing.
+
 ## Page
 
 ```tsx

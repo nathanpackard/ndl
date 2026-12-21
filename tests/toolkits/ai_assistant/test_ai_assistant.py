@@ -1906,3 +1906,58 @@ class GuardRails(unittest.TestCase):
         self.assertTrue(self.refused("Glob", pattern="../**"))
         self.assertFalse(self.refused("Glob", pattern="**/*.md"))
 
+
+
+class InTheDataSpace(unittest.TestCase):
+    """`on_folder`: the project is reached through Bugalug (not a `Path`), so the assistant reads a scratch copy of its text."""
+
+    class Reached:
+        """What the contexts toolkit's `Folder` looks like to the toolkit: path-like, but not a `Path`."""
+        def __init__(self, real, base=None):
+            self.real, self.base = Path(real), Path(base or real)
+        name = property(lambda s: s.real.name)
+        def __truediv__(self, o): return type(self)(self.real / o, self.base)
+        def iterdir(self): return [type(self)(p, self.base) for p in self.real.iterdir()]
+        def is_dir(self): return self.real.is_dir()
+        def stat(self): return self.real.stat()
+        def read_text(self, **kw): return self.real.read_text(**kw)
+        def relative_to(self, o): return self.real.relative_to(o.real)
+
+    def setUp(self):
+        import tempfile as tf
+        from server.toolkits.ai_assistant import place
+        self.place, self.tf = place, tf
+        self.tmp, self.scratch = tf.TemporaryDirectory(), tf.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup), self.addCleanup(self.scratch.cleanup)
+        root = Path(self.tmp.name)
+        for rel, text in {"story.md": "A story.", "notes/a.txt": "note", "pic.png": "x", "old-1/x.md": "old", ".hid/x.md": "h", "skipme/y.md": "y"}.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text)
+        patch = mock.patch.object(place.tempfile, "gettempdir", lambda: self.scratch.name)
+        patch.start(), self.addCleanup(patch.stop)
+        place._last.clear()
+        self.folder = self.Reached(root)
+
+    def test_on_this_computer_nothing_changes(self):
+        from server.toolkits.ai_assistant import on_folder
+        folder = Path(self.tmp.name)
+        p = on_folder(folder, "k", app="demo")
+        self.assertEqual((p.work(), p.records(), p.settings()), (folder, folder / ".assistant", folder / ".assistant" / "settings.json"))
+
+    def test_in_a_sandbox_the_assistant_reads_a_copy_of_the_text_only(self):
+        from server.toolkits.ai_assistant import on_folder
+        p = on_folder(self.folder, "My Book", app="demo", skip=("^skipme$",))
+        work = p.work()
+        self.assertTrue(str(work).startswith(self.scratch.name))
+        got = sorted(f.relative_to(work).as_posix() for f in work.rglob("*") if f.is_file())
+        self.assertEqual(got, ["notes/a.txt", "story.md"])
+        (Path(self.tmp.name) / "story.md").write_text("Changed.")
+        self.assertEqual((work / "story.md").read_text(), "A story.")                      # (not again for a few seconds)
+        self.place._last.clear()
+        self.assertEqual((p.work() / "story.md").read_text(), "Changed.")
+
+    def test_in_a_sandbox_records_are_in_the_projects_folder_and_settings_are_not(self):
+        from server.toolkits.ai_assistant import on_folder
+        p = on_folder(self.folder, "k", app="demo")
+        self.assertEqual(p.records().real, Path(self.tmp.name) / "assistant" / "conversations")
+        self.assertFalse(str(p.settings()).startswith(self.tmp.name))

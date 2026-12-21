@@ -36,6 +36,7 @@ from .engine import AVAILABLE, Assistant, Conversation, Limit, Records, describe
 from .hooks import ExtraTool, Memory, Verdict
 from .markdown_diff import rendered_diff_html
 from .settings import Settings
+from .place import on_folder
 from .policy import EDIT_TOOLS, READ_TOOLS, Allow, Ask, Deny, FilesPolicy, Hold, diff_html_to_text, edit_preview, word_diff_html
 from .shell import command_refusal
 
@@ -749,6 +750,6 @@ def schema_app() -> FastAPI:
     return app
 
 
-__all__ = ["Assistant", "Conversation", "Records", "Limit", "FilesPolicy", "Allow", "Deny", "Ask", "Hold", "router",
+__all__ = ["on_folder", "Assistant", "Conversation", "Records", "Limit", "FilesPolicy", "Allow", "Deny", "Ask", "Hold", "router",
            "schema_app", "describe_tool", "word_diff_html", "diff_html_to_text", "edit_preview", "command_refusal",
            "EDIT_TOOLS", "READ_TOOLS", "models", "AVAILABLE", "Verdict", "ExtraTool", "Memory"]
