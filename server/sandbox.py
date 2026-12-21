@@ -1,9 +1,11 @@
-"""Run Python the person has read and applied, fenced off from the rest of the computer (bubblewrap).
+"""Run Python the person has read and applied, fenced off from the rest of the computer (bubblewrap, or, when the app already runs in its
+own VM, that VM: it has no network, no home folder and nothing of the person's, so a second fence adds nothing and bubblewrap isn't there).
 
 It gets the volume on screen, NumPy and ndl's bindings. It has no network, can't see the home folder, can
 write nowhere that lasts, and is stopped after a time limit. Without bubblewrap nothing is run at all."""
 
 import functools
+import os
 import json
 import math
 import shutil
@@ -23,8 +25,15 @@ SIDE = 4096
 TYPES = ("uint8", "int16", "uint16", "int32", "float32", "float64")  # what a volume can be
 
 
+def in_vm():
+    """Whether the app runs in its own VM (Bugalug marks it): the VM is the fence."""
+    return bool(os.environ.get("BUGALUG_SANDBOX"))
+
+
 def _command(*python):
-    """bwrap, with just enough of the system to run the app's Python and ndl's compiled module."""
+    """The runner in a clean process (in a VM), or bwrap, with just enough of the system to run the app's Python and ndl's compiled module."""
+    if in_vm():
+        return [sys.executable, "-I", *(str(RUNNER) if a == "/runner.py" else a for a in python)]
     args = [shutil.which("bwrap"), "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
             "--setenv", "OPENBLAS_NUM_THREADS", "4", "--ro-bind", "/usr", "/usr"]
     for name in ("lib", "lib64", "bin"):
@@ -41,7 +50,7 @@ def _command(*python):
 @functools.cache
 def missing():
     """Why code can't be run here, in words; None if it can."""
-    if not shutil.which("bwrap"):
+    if not in_vm() and not shutil.which("bwrap"):
         return "bubblewrap isn't installed (sudo apt install bubblewrap)"
     try:
         r = subprocess.run(_command("-c", "import numpy"), capture_output=True, timeout=60)
@@ -63,8 +72,8 @@ def run(code, volume, seconds=SECONDS, reference=None, upload=None, export=None)
                       "arrays": {n: {"shape": a.shape, "dtype": a.dtype.name} for n, a in arrays.items()},
                       "upload": f"/tmp/in.{upload[0]}" if upload else None,
                       "export": f"/tmp/out.{export}" if export else None}).encode()
-    child = subprocess.Popen(_command("/runner.py"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                             stderr=subprocess.DEVNULL)
+    child = subprocess.Popen(_command("/runner.py"), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             **({"env": {"OPENBLAS_NUM_THREADS": "4", "PATH": "/usr/bin:/bin", "HOME": "/tmp"}, "cwd": "/tmp"} if in_vm() else {}))
     late = threading.Event()
 
     def stop():
