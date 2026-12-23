@@ -64,6 +64,7 @@ export function App() {
   const [hover, setHover] = useState("");
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");              // the last file saved into the app's folder
+  const [files, setFiles] = useState<string[]>([]);  // what is in that folder (to open)
   const [folder, setFolder] = useState(false);         // whether the owner gave this app a folder to save into
   const [busy, setBusy] = useState(false);
   const [options, setOptions] = useState<Options | null>(null);
@@ -102,9 +103,13 @@ export function App() {
     api.GET("/api/volume/operations").then(({ data }) => data && setGroups(data));
   }, [show]);
 
-  useEffect(() => {
-    fetch("/api/volume/folder").then((r) => r.json()).then((f) => setFolder(!!f.available)).catch(() => setFolder(false));
+  const listFolder = useCallback(() => {
+    fetch("/api/volume/folder/files").then((r) => r.json()).then((f) => setFiles(f.names ?? [])).catch(() => setFiles([]));
   }, []);
+
+  useEffect(() => {
+    fetch("/api/volume/folder").then((r) => r.json()).then((f) => { setFolder(!!f.available); if (f.available) listFolder(); }).catch(() => setFolder(false));
+  }, [listFolder]);
 
   useEffect(() => localStorage.setItem("ndl.layout", JSON.stringify({ layout, views })), [layout, views]);
 
@@ -197,6 +202,21 @@ export function App() {
     const body = await reply.json().catch(() => null);
     if (!reply.ok) return setError(problem(body));
     setSaved(`Saved ${body.name} in your folder.`);
+    listFolder();
+  };
+
+  /** Open one of the files in that folder, as if it had been picked from this computer. */
+  const openFromFolder = async (name: string) => {
+    setError("");
+    setSaved("");
+    setBusy(true);
+    try {
+      const reply = await fetch(`/api/volume/folder/open?name=${encodeURIComponent(name)}`, { method: "POST" });
+      if (!reply.ok) return setError(problem(await reply.json().catch(() => null)));
+      await show();
+    } finally {
+      setBusy(false);
+    }
   };
 
   const draft = useCallback((title: string, program: string) => {
@@ -238,6 +258,7 @@ export function App() {
         { label: "New", items: [{ label: "Noisy sphere…", run: () => setDialog({ kind: "operation", op: sphere, run: (v) => run({ op: "sphere", size: Number(v.size ?? 64), noise: Number(v.noise ?? 40) }) }) }] },
         { rule: true },
         { label: "Save as", items: SAVE_AS.map((f) => ({ label: `.${f}`, run: () => saveAs(f), disabled: !info || busy })) },
+        ...(folder ? [{ label: "Open from my folder", items: files.length ? files.slice(-30).reverse().map((n) => ({ label: n, run: () => openFromFolder(n), disabled: busy })) : [{ label: "(nothing saved yet)", run: () => undefined, disabled: true }] }] : []),
         ...(folder ? [{ label: "Save to my folder", items: SAVE_AS.map((f) => ({ label: `.${f}`, run: () => saveToFolder(f), disabled: !info || busy })) }] : []),
       ],
     },

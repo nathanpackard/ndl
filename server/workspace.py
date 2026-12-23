@@ -40,6 +40,10 @@ class SaveTarget(BaseModel):
     available: bool = Field(description="whether the owner gave this app a folder to save results into")
 
 
+class FolderFiles(BaseModel):
+    names: list[str] = Field(description="the files in the folder the owner gave this app, newest names last")
+
+
 class Saved(BaseModel):
     name: str = Field(description="the file's name in that folder")
 
@@ -258,6 +262,9 @@ def operation_list():
     return out
 
 
+OPENABLE = re.compile(r"^[\w][\w.-]{0,120}$")      # a plain name: no folders, nothing hidden
+
+
 def results_folder():
     """The folder the owner gave this app for what it makes (`results`), reached through Bugalug, or None when there isn't one (a download is
     all there is then)."""
@@ -341,6 +348,37 @@ def volume_router(workspace):
     def folder() -> SaveTarget:
         """Whether there is a folder to save into (the owner grants one on the coding page)."""
         return SaveTarget(available=results_folder() is not None)
+
+    @r.get("/folder/files", response_model=FolderFiles)
+    def folder_files() -> FolderFiles:
+        """The files saved in that folder that ndl can open (hidden and odd names left out)."""
+        target = results_folder()
+        if target is None:
+            return FolderFiles(names=[])
+        try:
+            names = [p.name for p in target.iterdir() if OPENABLE.match(p.name) and p.is_file()]
+        except OSError:
+            names = []
+        return FolderFiles(names=sorted(names)[-200:])
+
+    @r.post("/folder/open", response_model=VolumeInfo)
+    async def folder_open(name: str) -> VolumeInfo:
+        """Open one of those files, as if it had been uploaded."""
+        target = results_folder()
+        if target is None or not OPENABLE.match(name):
+            raise HTTPException(404, "There's no such file in your folder.")
+
+        def do():
+            try:
+                body = (target / name).read_bytes()
+            except OSError as e:
+                raise HTTPException(404, str(e))
+            if len(body) > sandbox.MOST:
+                raise HTTPException(413, "That file is too big to open.")
+            workspace.load(name, body)
+
+        await run_in_threadpool(_answer, do)
+        return workspace.info()
 
     @r.post("/save", response_model=Saved)
     def save(format: Literal["npy", "raw", "nrrd", "png", "bmp", "mp4"] = "npy", name: str = "volume") -> Saved:

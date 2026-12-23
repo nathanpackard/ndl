@@ -21,6 +21,19 @@ class FakeFolder:
     def exists(self):
         return self.path in self.files
 
+    def is_file(self):
+        return self.path in self.files
+
+    @property
+    def name(self):
+        return self.path
+
+    def iterdir(self):
+        return [FakeFolder(self.files, n) for n in self.files]
+
+    def read_bytes(self):
+        return self.files[self.path]
+
     def write_bytes(self, data):
         self.files[self.path] = data
 
@@ -68,6 +81,25 @@ class Saving(unittest.TestCase):
     def test_only_the_known_formats_are_saved(self):
         with self.granted():
             self.assertEqual(self.client.post("/api/volume/save", params={"format": "exe"}).status_code, 422)
+
+
+class Opening(Saving):
+    def test_the_files_in_the_folder_are_listed_without_hidden_or_odd_names(self):
+        self.folder.files.update({"a.npy": b"x", ".bugalug": b"x", "b c.png": b"x", "ok-2.nrrd": b"x"})
+        with self.granted():
+            names = self.client.get("/api/volume/folder/files").json()["names"]
+        self.assertEqual(names, ["a.npy", "ok-2.nrrd"])
+        self.assertEqual(self.client.get("/api/volume/folder/files").json(), {"names": []})        # (no folder, nothing)
+
+    def test_a_file_is_opened_from_the_folder_by_a_plain_name_only(self):
+        self.folder.files["a.npy"] = b"bytes"
+        loaded = []
+        with self.granted(), mock.patch.object(workspace.Workspace, "load", lambda self, name, body, *a, **k: loaded.append((name, body))):
+            self.assertEqual(self.client.post("/api/volume/folder/open", params={"name": "a.npy"}).status_code, 200)
+            for bad in ("../a.npy", ".hidden", "a/b.npy", "missing name"):
+                self.assertEqual(self.client.post("/api/volume/folder/open", params={"name": bad}).status_code, 404, bad)
+        self.assertEqual(loaded, [("a.npy", b"bytes")])
+        self.assertEqual(self.client.post("/api/volume/folder/open", params={"name": "a.npy"}).status_code, 404)    # (no folder)
 
 
 if __name__ == "__main__":
