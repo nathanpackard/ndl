@@ -2,22 +2,17 @@
 
 ## Backlog
 
-### You can load your own image files into the viewer
-<!-- id:t-a01d3d5e -->
-- **Status:** todo
-
-Playing with your own data shows more of ndl than a made-up sphere.
-
-- **Where:** `server/workspace.py` (`Workspace`, `volume_router`), `native/ndl_python.cpp`, `web/src/App.tsx`
-- **Steps:**
-  1. Pick the first file types (NRRD, DICOM, PNG) and bind ndl's readers for them in `native/ndl_python.cpp`.
-  2. Add an upload route under `/api/volume` with a size limit.
-  3. Add an "Open file" button in `web/src/App.tsx`.
-- **Done when:** a chosen file appears in the viewer, and a test in `tests/test_volume.py` loads a sample from `unitTests/data/`.
-
 ## Roadmap
 
 ## Done
+
+### You can load your own image files into the viewer
+<!-- id:t-a01d3d5e -->
+
+Playing with your own data shows more of ndl than a made-up sphere.
+
+- **Where:** `server/workspace.py` (`Workspace.load`, `/api/volume/load`), `native/ndl_python.cpp`, `web/src/App.tsx` ("Open a file")
+- **To try:** File > Open, or the "Open a file" button above the viewer (PNG, JPEG, BMP, NRRD, DICOM, NumPy, raw, video); tested in `tests/test_volume.py`.
 
 ### The assistant can run ndl's filters on a volume
 <!-- id:t-aeafb609 -->
