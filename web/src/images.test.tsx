@@ -6,6 +6,7 @@ import { SecondImageDialog, SeveralDialog } from "./Dialogs";
 import { editProblem, kindOf, modelsFor, otherImages, sizeOf, type ImageEntry } from "./images";
 import { cancel, finished, lookAt, nameFromWords, readOverview, startMaking, takeResult } from "./making";
 import { MediaDialog } from "./MediaDialog";
+import { editPictureAction, makePictureAction } from "./mediaActions";
 import { ImagesPane } from "./Panes";
 
 type Info = components["schemas"]["VolumeInfo"];
@@ -209,5 +210,21 @@ describe("the job", () => {
     pretend({ "/api/media/files/j1": () => new Response("x", { headers: { "content-type": "video/mp4" } }) });
     await expect(takeResult({ id: "j1", state: "done" } as never, "x")).rejects.toThrow("video/mp4");
     expect(nameFromWords("  ")).toBe("image.png");
+  });
+});
+
+describe("who may make pictures", () => {
+  const overview = () => ({ models: [{ model: "pics", kinds: ["image", "image-edit"] }], can: ["upload"] }) as never;
+  it("the assistant says why not instead of proposing a picture the host would refuse", async () => {
+    const make = makePictureAction(async () => {}, overview, () => "Sign in to make pictures.");
+    expect(String(make.describe?.({ words: "a dog" }))).toContain("Sign in to make pictures.");
+    await expect(make.run({ words: "a dog" })).rejects.toThrow("Sign in");
+    const edit = editPictureAction(async () => {}, overview, () => "Sign in to make pictures.", () => undefined);
+    await expect(edit.run({ words: "x" })).rejects.toThrow("Sign in");
+  });
+
+  it("proposes the picture when nothing says no", () => {
+    const make = makePictureAction(async () => {}, overview, () => "");
+    expect(String(make.describe?.({ words: "a dog" }))).toContain("Make a new picture");
   });
 });

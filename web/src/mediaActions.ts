@@ -4,6 +4,9 @@ import type { Action } from "@toolkits/ai-assistant/actions";
 import type { MediaOverview, Wish } from "./MediaDialog";
 import { editProblem } from "./images";
 
+/** Words saying why this person may not make pictures here (from `access.may("media")`), or "" when they may. */
+type NotAllowed = () => string;
+
 /** What the host has for making pictures, read fresh when an action is proposed or run. */
 type Overview = () => MediaOverview | null | "off";
 
@@ -11,7 +14,7 @@ const pictureModels = (overview: Overview) =>
   overview() && overview() !== "off" ? overview().models.filter((m) => m.kinds.includes("image")) : [];
 
 /** Making a picture from words: one media-studio job, shown by the app's own progress bar, the finished picture opening as a new image. */
-export function makePictureAction(make: (wish: Wish) => Promise<void>, overview: Overview): Action {
+export function makePictureAction(make: (wish: Wish) => Promise<void>, overview: Overview, notAllowed: NotAllowed = () => ""): Action {
   return {
     name: "make-picture",
     description:
@@ -19,6 +22,7 @@ export function makePictureAction(make: (wish: Wish) => Promise<void>, overview:
     fields: { words: "what to make, in a few words (e.g. 'a generated dog sitting in a park, photograph')" },
     describe: (v) => {
       try {
+        if (notAllowed()) throw new Error(notAllowed());
         const words = String(v.words ?? "").trim();
         if (!words) throw new Error("There's nothing to make: say what picture to make, in a few words.");
         const models = pictureModels(overview);
@@ -29,6 +33,7 @@ export function makePictureAction(make: (wish: Wish) => Promise<void>, overview:
       }
     },
     run: async (v) => {
+      if (notAllowed()) throw new Error(notAllowed());
       const words = String(v.words ?? "").trim();
       if (!words) throw new Error("There's nothing to make: say what picture to make, in a few words.");
       const model = pictureModels(overview)[0];
@@ -39,7 +44,7 @@ export function makePictureAction(make: (wish: Wish) => Promise<void>, overview:
 }
 
 /** Changing the picture open in the viewer with words: it goes to the model as a PNG first, and the changed one opens as a new image. */
-export function editPictureAction(make: (wish: Wish) => Promise<void>, overview: Overview, image: () => { shape: string[]; dtype: string; color: boolean; name: string } | undefined): Action {
+export function editPictureAction(make: (wish: Wish) => Promise<void>, overview: Overview, notAllowed: NotAllowed, image: () => { shape: string[]; dtype: string; color: boolean; name: string } | undefined): Action {
   return {
     name: "edit-picture",
     description:
@@ -47,6 +52,7 @@ export function editPictureAction(make: (wish: Wish) => Promise<void>, overview:
     fields: { words: "how to change the picture, in a few words" },
     describe: (v) => {
       try {
+        if (notAllowed()) throw new Error(notAllowed());
         const words = String(v.words ?? "").trim();
         if (!words) throw new Error("There's nothing to change: say what to change the picture by, in a few words.");
         const problem = editProblem(image());
@@ -59,6 +65,7 @@ export function editPictureAction(make: (wish: Wish) => Promise<void>, overview:
       }
     },
     run: async (v) => {
+      if (notAllowed()) throw new Error(notAllowed());
       const words = String(v.words ?? "").trim();
       if (!words) throw new Error("There's nothing to change: say what to change the picture by, in a few words.");
       const problem = editProblem(image());

@@ -7,6 +7,7 @@ export interface Item {
   items?: Item[];
   checked?: boolean;
   disabled?: boolean;
+  hint?: string; // why it is off, shown on hover
   shortcut?: string;
   rule?: boolean;
 }
@@ -26,6 +27,7 @@ function Entries({ items, close }: { items: Item[]; close: () => void }) {
           <li key={i} className={item.items ? "has-sub" : ""} role="none">
             <button
               role="menuitem"
+              title={item.disabled ? item.hint : undefined}
               disabled={item.disabled || (!item.run && !item.items)}
               onClick={() => {
                 if (item.items) return;

@@ -85,3 +85,22 @@ class Media(unittest.TestCase):
         reply = self.client(host).post("/api/media/files", content=b"\x89PNG", headers={"content-type": "image/png"})
         self.assertEqual(reply.status_code, 200, reply.text)
         self.assertEqual(host.asked[-1], ("upload", 4, "image/png"))
+
+
+class WhoMayMakePictures(unittest.TestCase):
+    """The app asks the host (`access.may("media")`) whether this person may make pictures, and says why not in the host's words."""
+
+    def ask(self, entry):
+        with mock.patch("server.app.access.can", return_value={"can": {"media": entry}}):
+            return TestClient(make_app(None, media=Host())).get("/api/media-access").json()
+
+    def test_allowed(self):
+        self.assertEqual(self.ask({"allowed": True, "why": ""}), {"allowed": True, "why": ""})
+
+    def test_a_visitor_is_told_why_not(self):
+        self.assertEqual(self.ask({"allowed": False, "why": "Sign in to make pictures."}), {"allowed": False, "why": "Sign in to make pictures."})
+
+    def test_a_host_that_cannot_be_asked_means_no(self):
+        got = TestClient(make_app(None, media=Host())).get("/api/media-access").json()   # (no gateway here: access reports everything closed)
+        self.assertFalse(got["allowed"])
+        self.assertTrue(got["why"])

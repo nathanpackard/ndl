@@ -6,10 +6,11 @@ health check) come from the app-server toolkit."""
 from pathlib import Path
 
 from fastapi.responses import FileResponse
+from pydantic import BaseModel
 
 from server.assistant import make_assistant
 from server.toolkits.ai_assistant import router
-from server.toolkits.app_server import create
+from server.toolkits.app_server import access, create
 from server.toolkits.media_studio import router as media_router
 from server.toolkits.media_studio.gateway_media import GatewayMedia
 from server.workspace import Workspace, images_router, volume_router
@@ -28,6 +29,11 @@ def script_route(path):
     return send
 
 
+class MediaAccess(BaseModel):
+    allowed: bool
+    why: str
+
+
 def make_app(context, page=PLAIN_PAGE, media=None):
     app = create("ndl", context, web_dist=page)
     for name, path in SCRIPTS.items():
@@ -37,4 +43,13 @@ def make_app(context, page=PLAIN_PAGE, media=None):
     app.include_router(volume_router(workspace))
     app.include_router(images_router(workspace))
     app.include_router(media_router(engine=media or GatewayMedia()))  # making images from words (`media` is a pretend host in tests), on this computer's own models (the creator's answers narrow it)
+
+    @app.get("/api/media-access", response_model=MediaAccess)
+    def media_access() -> MediaAccess:
+        """Whether the person using the app may make pictures from words now (a visitor of an opened app may not, unless the owner set something aside)."""
+        entry = access.may("media")
+        allowed = entry.get("allowed") is True
+        why = entry.get("why") if isinstance(entry.get("why"), str) else ""
+        return MediaAccess(allowed=allowed, why="" if allowed else why or "Making pictures isn't available to you here.")
+
     return app

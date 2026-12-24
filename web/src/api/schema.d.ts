@@ -53,6 +53,7 @@ export interface components {
       groups: { title: string; example: string; functions: string[] }[];
       viewer: string[];
     };
+    MediaAccess: { allowed: boolean; why: string };
     OperationGroup: {
       title: string;
       operations: {
@@ -76,6 +77,7 @@ export interface paths {
   "/api/volume/operations": { get: Json<components["schemas"]["OperationGroup"][]> };
   "/api/volume/step": { post: Info & { requestBody: { content: { "application/json": components["schemas"]["Step"] } } } };
   "/api/volume/undo": { post: Info };
+  "/api/media-access": { get: Json<components["schemas"]["MediaAccess"]> };
   "/api/images": { get: Json<components["schemas"]["Images"]> };
   "/api/images/{id}/data": { get: { responses: { 200: { content: { "application/octet-stream": unknown } } } } & ById };
   "/api/images/{id}/current": { post: Json<components["schemas"]["Images"]> & ById };

@@ -89,6 +89,7 @@ export function App() {
   const [store, setStore] = useState<Record<string, Loaded>>({});              // the pixels of those a window shows
   const [scriptSecond, setScriptSecond] = useState("");                        // the script's second image
   const [overview, setOverview] = useState<MediaOverview | null | "off">(null);
+  const [mediaWhy, setMediaWhy] = useState(""); // why this person may not make pictures here (the host's words), or "" when they may
   const [making, setMaking] = useState<Making | null>(null);
   const [layout, setLayout] = useState(remembered()?.layout ?? "l6");
   const [views, setViews] = useState<ViewState[]>(remembered()?.views ?? startingViews(3));
@@ -161,6 +162,10 @@ export function App() {
 
   const listFolder = useCallback(() => {
     fetch("/api/volume/folder/files").then((r) => r.json()).then((f) => setFiles(f.names ?? [])).catch(() => setFiles([]));
+  }, []);
+
+  useEffect(() => {
+    api.GET("/api/media-access").then(({ data }) => setMediaWhy(data && !data.allowed ? data.why : "")).catch(() => setMediaWhy(""));
   }, []);
 
   useEffect(() => {
@@ -289,8 +294,8 @@ export function App() {
   const currentImage = images.find((i) => i.id === current);
   const actions = [
     ...operations(run, info?.python, draft),
-    makePictureAction(startMakingImage, () => overview),
-    editPictureAction(startMakingImage, () => overview, () => currentImage),
+    makePictureAction(startMakingImage, () => overview, () => mediaWhy),
+    editPictureAction(startMakingImage, () => overview, () => mediaWhy, () => currentImage),
   ];
 
   useEffect(() => {
@@ -385,7 +390,7 @@ export function App() {
           ? { label: "Open", items: [{ label: "From this computer…", shortcut: "Ctrl+O", run: () => picker.current?.click() }, { rule: true },
               ...(files.length ? files.slice(-30).reverse().map((n) => ({ label: `${n} (my folder)`, run: () => openFromFolder(n), disabled: busy })) : [{ label: "(nothing saved in my folder yet)", run: () => undefined, disabled: true }])] }
           : { label: "Open…", shortcut: "Ctrl+O", run: () => picker.current?.click() },
-        { label: "New", items: [{ label: "Make an image from words…", run: () => openMedia("image"), disabled: !!making }, { label: "Noisy sphere…", run: () => setDialog({ kind: "operation", op: sphere, run: (v) => run({ op: "sphere", size: Number(v.size ?? 64), noise: Number(v.noise ?? 40) }) }) }] },
+        { label: "New", items: [{ label: "Make an image from words…", run: () => openMedia("image"), disabled: !!making || !!mediaWhy, hint: mediaWhy }, { label: "Noisy sphere…", run: () => setDialog({ kind: "operation", op: sphere, run: (v) => run({ op: "sphere", size: Number(v.size ?? 64), noise: Number(v.noise ?? 40) }) }) }] },
         { rule: true },
         ...(folder ? [{ label: "Save", items: SAVE_AS.map((f) => ({ label: `.${f}`, run: () => saveToFolder(f), disabled: !info || busy })) }] : []),
         { label: "Export", items: SAVE_AS.map((f) => ({ label: `.${f}`, run: () => saveAs(f), disabled: !info || busy })) },
@@ -397,7 +402,7 @@ export function App() {
         { label: "Undo", shortcut: "Ctrl+Z", run: () => post("/api/volume/undo"), disabled: !info?.undo || busy },
         { rule: true },
         { label: "Duplicate this image", run: () => current && imageAct(current, "duplicate"), disabled: !info || busy },
-        { label: "Edit this image with words…", run: () => openMedia("image-edit"), disabled: !info || busy || !!making },
+        { label: "Edit this image with words…", run: () => openMedia("image-edit"), disabled: !info || busy || !!making || !!mediaWhy, hint: mediaWhy },
       ],
     },
     {
