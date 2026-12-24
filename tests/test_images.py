@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from server import engine, sandbox
 from server.app import make_app
+from tests import current_data
 from server.workspace import MOST_IMAGES
 
 
@@ -46,13 +47,14 @@ class Images(unittest.TestCase):
         self.assertEqual(got["current"], info["id"])
         self.assertNotEqual(info["id"], first)
         self.assertEqual(self.client.get("/api/volume").json()["shape"], [20, 20, 20])  # the menus act on the current one
-        self.assertEqual(self.client.get(f"/api/images/{first}").json()["shape"], [64, 64, 64])
+        self.client.post(f"/api/images/{first}/current")
+        self.assertEqual(self.client.get("/api/volume").json()["shape"], [64, 64, 64])
 
     def test_each_image_is_read_by_its_id(self):
         first = self.ids()[0]
         self.sphere(20)
         old = self.client.get(f"/api/images/{first}/data").content
-        now = self.client.get("/api/volume/data").content
+        now = current_data(self.client)
         self.assertEqual(len(old), 19 + 64 ** 3)
         self.assertEqual(len(now), 19 + 20 ** 3)
         self.assertEqual(self.client.get("/api/images/nope/data").status_code, 404)
@@ -169,12 +171,19 @@ class WithTheSandbox(unittest.TestCase):
         listing = {i["id"]: i for i in self.client.get("/api/images").json()["images"]}
         self.assertTrue(listing[b]["undo"])
         self.assertFalse(listing[a]["undo"])
-        self.assertEqual(self.client.get(f"/api/images/{a}").json()["history"], ["opened a.npy"])
-        self.assertEqual(self.client.get(f"/api/images/{b}").json()["history"], ["opened b.npy", "Python: up"])
-        self.client.post(f"/api/images/{a}/undo")  # nothing to go back to in a
-        self.assertEqual(self.client.get(f"/api/images/{b}").json()["history"], ["opened b.npy", "Python: up"])
-        self.client.post(f"/api/images/{b}/undo")
-        self.assertEqual(self.client.get(f"/api/images/{b}").json()["history"], ["opened b.npy"])
+        history = lambda id: (self.client.post(f"/api/images/{id}/current"), self.client.get("/api/volume").json()["history"])[1]
+        self.assertEqual(history(a), ["opened a.npy"])
+        self.assertEqual(history(b), ["opened b.npy", "Python: up"])
+        self.client.post(f"/api/images/{a}/current")
+        self.client.post("/api/volume/undo")  # nothing to go back to in a
+        self.assertEqual(history(b), ["opened b.npy", "Python: up"])
+        self.client.post("/api/volume/undo")
+        self.assertEqual(history(b), ["opened b.npy"])
+
+    def test_the_test_only_routes_are_gone(self):
+        paths = self.client.get("/openapi.json").json()["paths"]
+        for gone in ("/api/images/{id}", "/api/images/{id}/undo", "/api/volume/data"):
+            self.assertNotIn(gone, paths)
 
     def test_a_change_bumps_the_revision_so_the_page_fetches_again(self):
         info = self.load("a.npy", npy(np.zeros((6, 8), np.float32)))
@@ -187,7 +196,7 @@ class WithTheSandbox(unittest.TestCase):
         self.load("c.npy", npy(np.zeros((8, 8), np.float32)))
         reply = self.client.post("/api/volume/step", json={"op": "python", "title": "x", "code": "result = volume + reference", "second": a})
         self.assertEqual(reply.status_code, 200, reply.text)
-        data = self.client.get("/api/volume/data").content
+        data = current_data(self.client)
         self.assertEqual(np.frombuffer(data[7 + 8:], np.float32).reshape(8, 8)[1, 1], 9.0)
 
     def test_export_acts_on_the_current_image(self):

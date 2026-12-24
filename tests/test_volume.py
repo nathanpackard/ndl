@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 import enginebuild
 from server import engine, sandbox
 from server.app import make_app
+from tests import current_data
 
 
 class Volume(unittest.TestCase):
@@ -25,7 +26,7 @@ class Volume(unittest.TestCase):
 
     def test_a_sphere_in_the_viewers_format(self):
         self.assertEqual(self.step(op="sphere", size=20, noise=0).json()["shape"], [20, 20, 20])
-        data = self.client.get("/api/volume/data").content
+        data = current_data(self.client)
         self.assertEqual(data[:7], b"NDLV\x01\x00\x03")
         self.assertEqual(struct.unpack("<3I", data[7:19]), (20, 20, 20))
         self.assertEqual(len(data), 19 + 20 ** 3)
@@ -71,7 +72,7 @@ class Portal(unittest.TestCase):
         return reply.content
 
     def volume(self):
-        data = self.client.get("/api/volume/data").content
+        data = current_data(self.client)
         kinds = {0: np.uint8, 2: np.uint16, 3: np.int16, 5: np.int32, 6: np.float32, 7: np.float64}
         shape = struct.unpack(f"<{data[6]}I", data[7:7 + 4 * data[6]])[::-1]
         return np.frombuffer(data[7 + 4 * data[6]:], kinds[data[5]]).reshape(shape)
@@ -213,7 +214,7 @@ class Code(unittest.TestCase):
         self.assertEqual(reply.status_code, 200, reply.text)
         info = reply.json()
         self.assertEqual((info["shape"], info["max"], info["output"].strip()), ([5, 6, 7, 8], 255, "made 3"))
-        data = self.client.get("/api/volume/data").content
+        data = current_data(self.client)
         self.assertEqual((data[6], struct.unpack("<4I", data[7:23])), (4, (8, 7, 6, 5)))
 
     def test_printing_alone_leaves_the_volume(self):
@@ -395,7 +396,7 @@ class Bindings(unittest.TestCase):
             self.skipTest("this computer can't sandbox code")
         self.assertTrue(reply.json()["color"])
         client.post("/api/volume/step", json={"op": "gaussian_blur", "sigma": 2})
-        data = client.get("/api/volume/data").content
+        data = current_data(client)
         self.assertEqual(set(data[-3:]), {200, 0})
 
     def test_the_options_are_served(self):

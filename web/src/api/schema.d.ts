@@ -72,17 +72,14 @@ type ById = { parameters: { path: { id: string } } };
 
 export interface paths {
   "/api/volume": { get: Info };
-  "/api/volume/data": { get: { responses: { 200: { content: { "application/octet-stream": unknown } } } } };
   "/api/volume/options": { get: Json<components["schemas"]["Options"]> };
   "/api/volume/operations": { get: Json<components["schemas"]["OperationGroup"][]> };
   "/api/volume/step": { post: Info & { requestBody: { content: { "application/json": components["schemas"]["Step"] } } } };
   "/api/volume/undo": { post: Info };
   "/api/images": { get: Json<components["schemas"]["Images"]> };
-  "/api/images/{id}": { get: Info & ById };
   "/api/images/{id}/data": { get: { responses: { 200: { content: { "application/octet-stream": unknown } } } } & ById };
   "/api/images/{id}/current": { post: Json<components["schemas"]["Images"]> & ById };
   "/api/images/{id}/rename": { post: Json<components["schemas"]["Images"]> & ById & { requestBody: { content: { "application/json": components["schemas"]["NewName"] } } } };
   "/api/images/{id}/duplicate": { post: Json<components["schemas"]["Images"]> & ById };
   "/api/images/{id}/close": { post: Json<components["schemas"]["Images"]> & ById };
-  "/api/images/{id}/undo": { post: Json<components["schemas"]["Images"]> & ById };
 }

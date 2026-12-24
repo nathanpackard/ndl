@@ -290,9 +290,9 @@ class Workspace:
             if data is not None and image.id in self.images:
                 image.replace(data, [*image.history, what])
 
-    def undo(self, id=None):
+    def undo(self):
         with self.running, self.lock:
-            image = self._one(id)
+            image = self._one()
             if image.earlier:
                 image.data, image.history = image.earlier.pop()
                 image.output = ""
@@ -423,10 +423,6 @@ def volume_router(workspace):
         """The current image."""
         return _answer(workspace.info)
 
-    @r.get("/data", response_class=Response)
-    def data():
-        return Response(_answer(workspace.ndlv), media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
-
     @r.get("/operations", response_model=list[OperationGroup])
     def list_operations() -> list[OperationGroup]:
         return operation_list()
@@ -520,10 +516,6 @@ def images_router(workspace):
     def listing() -> Images:
         return workspace.listing()
 
-    @r.get("/{id}", response_model=VolumeInfo)
-    def info(id: str) -> VolumeInfo:
-        return _answer(lambda: workspace.info(id))
-
     @r.get("/{id}/data", response_class=Response)
     def data(id: str):
         return Response(_answer(lambda: workspace.ndlv(id)), media_type="application/octet-stream", headers={"Cache-Control": "no-store"})
@@ -547,11 +539,6 @@ def images_router(workspace):
     @r.post("/{id}/close", response_model=Images)
     def close(id: str) -> Images:
         _answer(lambda: workspace.close(id))
-        return workspace.listing()
-
-    @r.post("/{id}/undo", response_model=Images)
-    def undo(id: str) -> Images:
-        _answer(lambda: workspace.undo(id))
         return workspace.listing()
 
     return r
