@@ -8,29 +8,10 @@ type Info = components["schemas"]["VolumeInfo"];
 type Group = components["schemas"]["OperationGroup"];
 type Operation = Group["operations"][number];
 
-const SAVE_AS: [string, string][] = [
-  ["npy", "NumPy: any type, any shape"],
-  ["nrrd", "NRRD: any type, 2–4 axes"],
-  ["raw", "Raw numbers, no header"],
-  ["png", "PNG picture (8-bit, 2D)"],
-  ["bmp", "BMP picture (8-bit, 2D)"],
-  ["mp4", "H.264 video (8-bit frames)"],
-];
-
-/** Getting things in and out: open files, save the result, keep a second image to compare with, undo. */
-export function FilesPane({ info, busy, open, saveAs, post }: { info: Info | null; busy: boolean; open: () => void; saveAs: (format: string) => void; post: (path: string) => void }) {
+/** Undo and history, and a second image to compare with. (Opening, saving and exporting are in the File menu.) */
+export function FilesPane({ info, busy, post }: { info: Info | null; busy: boolean; post: (path: string) => void }) {
   return (
     <div className="pane">
-      <h3>Open</h3>
-      <p className="muted">PNG, JPEG, BMP, NRRD, DICOM, NumPy, raw or video. Choose several files to stack them as slices, or drop them on the window.</p>
-      <button className="btn accent" disabled={busy} onClick={open}>Open files…</button>
-      <h3>Save</h3>
-      <p className="muted">Saves what is on screen, in its own type, wherever you choose.</p>
-      <ul className="plain">
-        {SAVE_AS.map(([f, what]) => (
-          <li key={f}><button className="btn" disabled={!info || busy} onClick={() => saveAs(f)}>.{f}</button> <span className="muted">{what}</span></li>
-        ))}
-      </ul>
       <h3>History</h3>
       <div className="row">
         <button className="btn" disabled={!info?.undo || busy} onClick={() => post("/api/volume/undo")}>Undo</button>

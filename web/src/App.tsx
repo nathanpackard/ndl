@@ -168,7 +168,7 @@ export function App() {
     else upload(files);
   };
 
-  /** Save to a place of the person's choosing (the browser's Save dialog), or the downloads folder where it has none. */
+  /** Export: a copy out through the browser (its Save dialog, or the downloads folder where it has none). ndl keeps no record of it. */
   const saveAs = async (format: string) => {
     setError("");
     const reply = await fetch(`/api/volume/export?format=${format}`);
@@ -254,12 +254,14 @@ export function App() {
     {
       title: "File",
       items: [
-        { label: "Open…", shortcut: "Ctrl+O", run: () => picker.current?.click() },
+        folder
+          ? { label: "Open", items: [{ label: "From this computer…", shortcut: "Ctrl+O", run: () => picker.current?.click() }, { rule: true },
+              ...(files.length ? files.slice(-30).reverse().map((n) => ({ label: `${n} (my folder)`, run: () => openFromFolder(n), disabled: busy })) : [{ label: "(nothing saved in my folder yet)", run: () => undefined, disabled: true }])] }
+          : { label: "Open…", shortcut: "Ctrl+O", run: () => picker.current?.click() },
         { label: "New", items: [{ label: "Noisy sphere…", run: () => setDialog({ kind: "operation", op: sphere, run: (v) => run({ op: "sphere", size: Number(v.size ?? 64), noise: Number(v.noise ?? 40) }) }) }] },
         { rule: true },
-        { label: "Save as", items: SAVE_AS.map((f) => ({ label: `.${f}`, run: () => saveAs(f), disabled: !info || busy })) },
-        ...(folder ? [{ label: "Open from my folder", items: files.length ? files.slice(-30).reverse().map((n) => ({ label: n, run: () => openFromFolder(n), disabled: busy })) : [{ label: "(nothing saved yet)", run: () => undefined, disabled: true }] }] : []),
-        ...(folder ? [{ label: "Save to my folder", items: SAVE_AS.map((f) => ({ label: `.${f}`, run: () => saveToFolder(f), disabled: !info || busy })) }] : []),
+        ...(folder ? [{ label: "Save", items: SAVE_AS.map((f) => ({ label: `.${f}`, run: () => saveToFolder(f), disabled: !info || busy })) }] : []),
+        { label: "Export", items: SAVE_AS.map((f) => ({ label: `.${f}`, run: () => saveAs(f), disabled: !info || busy })) },
       ],
     },
     {
@@ -349,7 +351,7 @@ export function App() {
           id: "files",
           label: "Files",
           icon: "📂",
-          content: <FilesPane info={info} busy={busy} open={() => picker.current?.click()} saveAs={saveAs} post={post} />,
+          content: <FilesPane info={info} busy={busy} post={post} />,
         },
         {
           id: "process",
