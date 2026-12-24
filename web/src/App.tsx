@@ -6,6 +6,7 @@ import type { components } from "./api/schema";
 import { HelpDialog, OperationDialog, PropertiesDialog, RawDialog, ScriptDialog, SecondImageDialog, SeveralDialog, WindowDialog } from "./Dialogs";
 import { otherImages, working, type ImageEntry } from "./images";
 import { cancel as cancelJob, finished, lookAt, startMaking, takeResult } from "./making";
+import { editPictureAction, makePictureAction } from "./mediaActions";
 import { MediaDialog, type MediaOverview, type Wish } from "./MediaDialog";
 import { MenuBar, type Item, type MenuSpec } from "./Menu";
 import { ImagesPane, LogPane, ProcessPane } from "./Panes";
@@ -283,7 +284,14 @@ export function App() {
     setCode(`# ${title}\n${program}`);
     setDialog({ kind: "script" });
   }, []);
-  const actions = operations(run, info?.python, draft);
+
+  // What the assistant may propose: ndl's operations, plus the picture-making jobs (read fresh each time, like the media menu)
+  const currentImage = images.find((i) => i.id === current);
+  const actions = [
+    ...operations(run, info?.python, draft),
+    makePictureAction(startMakingImage, () => overview),
+    editPictureAction(startMakingImage, () => overview, () => currentImage),
+  ];
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
