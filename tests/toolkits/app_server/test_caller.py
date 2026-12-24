@@ -78,3 +78,77 @@ class Ticket(unittest.TestCase):
             self.assertEqual(got["copied"], {"X-Bugalug-Caller": "t-9"})
         finally:
             caller.reset_ticket(token)
+
+
+class User(unittest.TestCase):
+    """An app that signs people in tells the host who, so their use is counted as theirs."""
+
+    def test_the_signed_in_person_goes_with_the_ticket_and_only_with_one(self):
+        self.assertEqual(caller_headers(user="l_x"), {})                         # (no ticket: the owner; nothing is claimed for them)
+        token = caller.set_ticket("t-9")
+        try:
+            self.assertEqual(caller_headers(), {"X-Bugalug-Caller": "t-9"})
+            self.assertEqual(caller_headers(user="l_x"), {"X-Bugalug-Caller": "t-9", "X-Bugalug-User": "l_x"})
+            who = caller.set_user("l_y")
+            try:
+                self.assertEqual(caller_headers()["X-Bugalug-User"], "l_y")
+                self.assertEqual(caller_headers(user="l_z")["X-Bugalug-User"], "l_z")
+            finally:
+                caller.reset_user(who)
+            self.assertNotIn("X-Bugalug-User", caller_headers())
+        finally:
+            caller.reset_ticket(token)
+
+
+class Can(unittest.TestCase):
+    """`access.can()` asks the host for the current caller and never assumes anything is allowed."""
+
+    class Reply:
+        def __init__(self, body):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            self.closed = True
+
+        def read(self, n=-1):
+            return self.body
+
+    def test_it_asks_for_the_current_caller_and_returns_the_hosts_answer(self):
+        from server.toolkits.app_server import access
+        seen = []
+        answer = {"level": "anonymous", "access": "public", "can": {r: {"allowed": False, "why": "Sign in to make pictures.", "left": None, "unit": "seconds"}
+                                                                       for r in access.RESOURCES}}
+
+        def opener(request, timeout):
+            seen.append((request.full_url, request.get_method(), dict(request.header_items())))
+            return self.Reply(__import__("json").dumps(answer).encode())
+        token = caller.set_ticket("t-3")
+        try:
+            got = access.can(base="http://127.0.0.1:1/t/abc/", opener=opener)
+            self.assertEqual(access.may("media", base="http://127.0.0.1:1/t/abc", opener=opener)["why"], "Sign in to make pictures.")
+        finally:
+            caller.reset_ticket(token)
+        self.assertEqual(got, answer)
+        self.assertEqual(seen[0][:2], ("http://127.0.0.1:1/t/abc/host/can", "GET"))
+        self.assertEqual(seen[0][2]["X-bugalug-caller"], "t-3")
+
+    def test_when_the_host_cannot_be_asked_nothing_is_allowed(self):
+        from server.toolkits.app_server import access
+
+        def down(request, timeout):
+            raise OSError("no")
+        for got in (access.can(base="", opener=down), access.can(base="http://x", opener=down),
+                    access.can(base="http://x", opener=lambda r, timeout: self.Reply(b"not json")),
+                    access.can(base="http://x", opener=lambda r, timeout: self.Reply(b'{"can": 3}'))):
+            self.assertEqual(set(got["can"]), set(access.RESOURCES))
+            self.assertFalse(any(r["allowed"] for r in got["can"].values()))
+            self.assertTrue(all(r["why"] for r in got["can"].values()))
+
+    def test_a_resource_the_host_did_not_mention_is_not_allowed(self):
+        from server.toolkits.app_server import access
+        got = access.can(base="http://x", opener=lambda r, timeout: self.Reply(b'{"can": {"ai": {"allowed": true, "why": "", "left": null, "unit": "credits"}}}'))
+        self.assertTrue(got["can"]["ai"]["allowed"])
+        self.assertFalse(got["can"]["storage"]["allowed"])

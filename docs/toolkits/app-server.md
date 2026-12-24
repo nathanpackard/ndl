@@ -32,3 +32,17 @@ program (`PermissionError`). This computer is always reachable. Toolkits add the
 
 When a feature needs a new address or program, add it and tell the creator why. Never write `"any"` without
 asking. `folders` and `ai` are shown to people, not enforced. It's a guard against surprises, not a sandbox.
+
+## What the person in front of the app may use
+
+The app may be opened by people who are not the owner (`"access": "invited"` or `"public"` in bugalug.json: the owner chooses, never the code). They have no
+Bugalug account to pay with: **an anonymous visitor may use nothing metered (AI, media, email, text, saving files) unless the owner set an amount aside for
+visitors, and a person signed in to the app only gets the fixed amount the owner set for signed-in people.** Never assume a call will work. Ask first:
+
+    from .toolkits.app_server import access
+    pics = access.may("media")          # {"allowed": False, "why": "Sign in to make pictures.", "left": None, "unit": "seconds"}
+    if not pics["allowed"]: ...         # show pics["why"] where the button would be; do not hide the reason
+
+`access.can()` returns every resource (`ai`, `media`, `text`, `email`, `storage`) with the person's `level` (owner, member, user, anonymous). Declare what the
+app uses in bugalug.json (`messaging`, `capabilities`, ...) so the doctor can tell the owner what visitors will not get. If the app signs people in with the
+sign-in toolkit, `Depends(sign_in.person)` already tells the host who they are; otherwise `caller.set_user(id)` (an `l_` id of 26 letters and digits) does.

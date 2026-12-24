@@ -41,7 +41,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import caller, limits
+from . import access, caller, limits  # noqa: F401
 from .caller import caller_headers  # noqa: F401  (what an app and its toolkits import)
 
 VERSION = "1.2.1"

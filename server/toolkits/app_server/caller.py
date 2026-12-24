@@ -14,8 +14,10 @@ do NOT (they start with an empty context). For those, use `run_in_context(fn, *a
 import contextvars
 
 HEADER = "X-Bugalug-Caller"
+USER_HEADER = "X-Bugalug-User"
 
 _ticket = contextvars.ContextVar("bugalug_caller", default="")
+_user = contextvars.ContextVar("bugalug_user", default="")
 
 
 def set_ticket(value):
@@ -31,10 +33,28 @@ def ticket():
     return _ticket.get()
 
 
-def caller_headers():
-    """{"X-Bugalug-Caller": ticket} for a call to the gateway, or {} when this request has none (the owner)."""
+def set_user(value):
+    """Say that this request's visitor is signed in to this app as `value` (the id the app knows them by, `l_…` from the sign-in toolkit);
+    returns a token for `reset_user`. The host believes it only for a visitor, only as someone with no Bugalug account, and counts what they
+    use as theirs: the fixed amount the owner gave signed-in people, never more."""
+    return _user.set((value or "").strip())
+
+
+def reset_user(token):
+    _user.reset(token)
+
+
+def caller_headers(user=None):
+    """{"X-Bugalug-Caller": ticket} for a call to the gateway, or {} when this request has none (the owner). `user` (or the one `set_user`
+    kept) adds `X-Bugalug-User`: the app's own signed-in person, so what they use is counted as theirs and not as an anonymous visitor's."""
+    out = {}
     value = _ticket.get()
-    return {HEADER: value} if value else {}
+    if value:
+        out[HEADER] = value
+        who = (user or _user.get() or "").strip()
+        if who:
+            out[USER_HEADER] = who
+    return out
 
 
 def run_in_context(fn, *args, **kwargs):
