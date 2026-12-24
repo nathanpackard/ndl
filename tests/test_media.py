@@ -1,5 +1,6 @@
 """Making an image from words: what ndl offers of the media-studio toolkit, with a pretend host (no model runs)."""
 import json
+import os
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -60,6 +61,12 @@ class Media(unittest.TestCase):
         self.assertEqual(self.client(Host([])).get("/api/media").json()["models"], [])
 
     def test_without_a_media_service_the_page_is_told_plainly(self):
+        # no host given means the real one, which finds its service through BUGALUG_AI_URL: take that away
+        # (the machine running the tests may have one, with real models)
+        env = mock.patch.dict("os.environ")
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("BUGALUG_AI_URL", None)
         client = self.client(None)
         self.assertEqual(client.get("/api/media").json()["models"], [])
         reply = client.post("/api/media/jobs", json={"kind": "image", "model": "pics", "prompt": "a cat"})
