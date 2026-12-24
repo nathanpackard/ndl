@@ -2,7 +2,7 @@ import { screenSummary } from "./screen";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Action, instructions, parseBlocks, parseChoices, parseReply } from "./actions";
 import { History, isLearning, learnFrom, QuestionCard, SettingsScreen, type SettingsSection } from "./extras";
-import { type AssistantEvent, assistantClient, type ConversationView, follow, type Model, type Overview, problem, type QueueItem } from "./client";
+import { type AssistantEvent, assistantClient, type ConversationView, follow, type RunState, type Model, type Overview, problem, type QueueItem } from "./client";
 import { Markdown } from "./markdown";
 import "./assistant.css";
 
@@ -88,6 +88,10 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
   const [turns, setTurns] = useState<Turn[]>([]);
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const [busy, setBusy] = useState(false);
+  // What the server says the turn is doing, and when we last heard from it (any event or heartbeat): "Working" needs both.
+  const [runState, setRunState] = useState<RunState>("idle");
+  const heard = useRef({ at: Date.now(), quiet: 0 });
+  const hear = (state?: RunState, quiet = 0) => { heard.current = { at: Date.now(), quiet }; if (state) setRunState(state); };
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
   const [pages, setPages] = useState(1);
@@ -105,6 +109,8 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
       setTurns(data.turns);
       setQueue(data.queue);
       setBusy(data.busy);
+      const run = (data as { run?: { state?: RunState; quiet?: number } }).run;
+      setRunState(data.busy ? (run?.state && run.state !== "idle" ? run.state : "model") : "idle");   // (only a stream or a heartbeat proves it is still being heard)
       return data;
     }
     return null;
@@ -113,14 +119,26 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
   // Live events go onto the last turn as they arrive.
   const apply = useCallback(
     (ev: AssistantEvent) => {
-      if (ev.type === "start") return;
+      if (ev.type === "heartbeat") return hear(ev.state, ev.quiet ?? 0);
+      hear();   // (anything arriving is a sign of life)
+      if (ev.type === "start") {
+        // The stream carried on into the next turn (a queued message started as the last one ended): show it.
+        if (ev.text !== undefined) setTurns((ts) => (typeof ev.turn === "number" && ts.length > ev.turn ? ts : [...ts, { time: Date.now() / 1000, text: ev.text ?? "", events: [], cost: 0 }]));
+        return;
+      }
+      if (ev.type === "done" && ev.queued > 0) return setLive("");   // the next turn follows in this stream; the line stays Working
       if (ev.type === "done" || ev.type === "idle") {
         setBusy(false);
+        setRunState("idle");
         setLive("");
-        if (shown.current) load(shown.current);
+        const id = shown.current;
+        // What the page shows and what the server is doing can differ (a queued message may have started the next turn
+        // as this one ended): read the record, and if it says busy, join that turn.
+        if (id) load(id).then((v) => { if (v?.busy && shown.current === id) setTimeout(() => { if (shown.current === id) rewatch.current?.(id, v.turns.at(-1)?.events.length ?? 0); }, 1000); });
         return;
       }
       if (ev.type === "delta") return setLive((t) => t + ev.text);
+      if (ev.type === "thinking") return;   // (it is working on something, though nothing is shown yet: that was a sign of life, above)
       if (ev.type === "text" || ev.type === "tool") setLive("");
       if (ev.type === "edited" && ev.ok) onEdited?.(ev.file);
       setTurns((ts) => {
@@ -137,6 +155,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
     [load, onEdited],
   );
   // (read through a ref, so following a turn never restarts because the page redrew)
+  const rewatch = useRef<((id: string, since: number) => void) | null>(null);
   const applying = useRef(apply);
   applying.current = apply;
 
@@ -145,14 +164,29 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
       following.current?.abort();
       const ctl = new AbortController();
       following.current = ctl;
+      heard.current = { ...heard.current, at: Date.now() };
       try {
-        await follow(id, since, (ev) => applying.current(ev), ctl.signal, contextId);
+        await follow(id, since, (ev) => applying.current(ev), ctl.signal, contextId, async () => {
+          const v = await loadRef.current?.(id);
+          return v ? { busy: v.busy, since: v.turns.at(-1)?.events.length ?? 0 } : null;
+        });
       } catch {
         /* the page went away or the connection dropped: the record has everything */
       }
     },
     [contextId],
   );
+
+  rewatch.current = watch;
+  // Lost contact: ask the server what it is doing now, and join the turn again if it is still going.
+  const retry = () => {
+    const id = shown.current;
+    if (!id) return;
+    hear("model");
+    load(id).then((v) => { if (v?.busy && shown.current === id) watch(id, v.turns.at(-1)?.events.length ?? 0); });
+  };
+  const loadRef = useRef(load);
+  loadRef.current = load;
 
   useEffect(() => {
     api.GET("/api/assistant").then(({ data }) => data && setInfo(data));
@@ -204,6 +238,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
     }
     setTurns((ts) => [...ts, { time: Date.now() / 1000, text, events: [], cost: 0 }]);
     setBusy(true);
+    hear("model");
     watch(id, 0);
   };
 
@@ -482,7 +517,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
           )}
         </div>
       )}
-      {busy && <Status turn={turns[turns.length - 1]} live={live} />}
+      {busy && <Status turn={turns[turns.length - 1]} live={live} runState={runState} heard={heard} onRetry={retry} />}
       {queue.length > 0 && cid && <Queue api={api} cid={cid} items={queue} onChange={setQueue} name={name} busy={busy} onStop={stop}
         onEdit={(t) => { setDraft((d) => (d.trim() ? `${d.trimEnd()}\n\n${t}` : t)); box.current?.focus(); }} />}
       <form
@@ -525,24 +560,34 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
   );
 }
 
+const HEARD_WITHIN = 15_000;   // ms: longer than this without an event or heartbeat is lost contact (the server sends one about every 5 seconds)
+
 const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 // Whether the assistant is working, waiting for the person, or idle, in one line that always says which: with what it is doing, for how long,
 // and, when nothing has happened for a while, that it may be stuck (Stop is beside the message box).
-function Status({ turn, live }: { turn?: { events: unknown[] }; live: string }) {
+function Status({ turn, live, runState, heard, onRetry }: { turn?: { time?: number; events: unknown[] }; live: string; runState: RunState; heard: { current: { at: number; quiet: number } }; onRetry: () => void }) {
   const events = (turn?.events ?? []) as unknown as AssistantEvent[];
   const asking = events.some((e) => e.type === "permission" && !e.verdict) || events[events.length - 1]?.type === "question";
   const last = [...events].reverse().find((e) => e.type === "tool");
   const [now, setNow] = useState(Date.now());
-  const since = useRef({ at: Date.now(), mark: "" });
-  const started = useRef(Date.now());
-  const mark = `${events.length}:${live.length}`;
-  if (since.current.mark !== mark) since.current = { at: Date.now(), mark };
+  const mounted = useRef(Date.now());
+  const began = (turn?.time ?? 0) * 1000, started = began > Date.now() - 12 * 3600_000 ? Math.min(began, Date.now()) : mounted.current;   // the turn's own start, not when this line appeared
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
-  const quiet = Math.floor((now - since.current.at) / 1000), total = Math.floor((now - started.current) / 1000);
+  const total = Math.max(0, Math.floor((now - started) / 1000));
   const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
   if (asking) return <p className="ai-status ai-status-ask" role="status">⏸ Waiting for you: answer above to go on</p>;
-  const doing = live ? "Writing" : last && "text" in last ? String(last.text) : "Thinking";
+  if (runState === "idle") return null;   // nothing is running: never "Working"
+  const silent = now - heard.current.at;
+  if (silent > HEARD_WITHIN) {
+    return (
+      <p className="ai-status ai-status-lost" role="status">
+        ⚠ Lost contact with the assistant (nothing for {clock(Math.floor(silent / 1000))}). <button type="button" className="ai-link" onClick={onRetry}>Retry</button>
+      </p>
+    );
+  }
+  const quiet = Math.floor(heard.current.quiet + silent / 1000);   // how long the server says the turn has been quiet
+  const doing = runState === "check" ? "Checking the change" : live ? "Writing" : last && "text" in last ? String(last.text) : "Thinking";
   return (
     <p className="ai-status ai-status-work" role="status">
       <span className="ai-spin" aria-hidden="true" /> Working · {doing} · {clock(total)}

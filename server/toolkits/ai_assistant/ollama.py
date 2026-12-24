@@ -9,6 +9,7 @@ import contextlib
 import json
 import os
 import re
+import socket
 import threading
 import time
 import urllib.request
@@ -22,6 +23,10 @@ except ImportError:  # no shared queue for the graphics card where there's no fl
     fcntl = None
 
 PROVIDER = "ollama"
+# How long a call may be silent before it is given up as stuck: before the first piece comes (a large prompt, and a model that
+# must first be loaded, take long) and between pieces (a thinking model sends pieces all the while).
+FIRST_SECONDS = float(os.environ.get("BUGALUG_OLLAMA_FIRST", 300))
+IDLE_SECONDS = float(os.environ.get("BUGALUG_OLLAMA_IDLE", 120))
 # How much a model holds at once. Ollama's own default is far too small for instructions, tools and files (it
 # silently drops the start); more needs more memory.
 CONTEXT = 65536
@@ -110,6 +115,7 @@ class Ollama:
     def __init__(self, model, think=None):
         self.model, self.think = model, think  # think: None leaves it to the model
         self.on_text = None  # set to hear the answer as it's written
+        self.on_thinking = None  # set to know the model is thinking (its thinking isn't shown, only that it goes on)
 
     def body(self, system, messages, tools):
         out, names = [{"role": "system", "content": system}], {}
@@ -141,23 +147,51 @@ class Ollama:
         url = f"{server()}/api/chat"
         running = asyncio.get_running_loop()
         if self.on_text:
-            stop = threading.Event()
+            stop, link = threading.Event(), {"response": None, "alive": time.monotonic(), "lines": 0}
+            work = asyncio.ensure_future(asyncio.to_thread(self._stream, url, body, running, stop, link))
             try:
-                data = await asyncio.to_thread(self._stream, url, body, running, stop)
+                while True:
+                    done, _ = await asyncio.wait({work}, timeout=min(1.0, IDLE_SECONDS))
+                    if done:
+                        break
+                    limit = IDLE_SECONDS if link["lines"] else FIRST_SECONDS
+                    if time.monotonic() - link["alive"] > limit:
+                        raise agent.StalledError(f"The model on this computer stopped answering (nothing for {int(limit)} seconds)")
+                data = work.result()
             finally:
-                stop.set()  # also when the turn is stopped: closing the connection stops the model
+                stop.set()  # also when the turn is stopped, or the call is given up: closing the connection stops the model
+                self._close(link)
+                work.add_done_callback(lambda w: w.cancelled() or w.exception())   # (what the dropped read says is not news)
         else:
             data = await asyncio.to_thread(agent._post, url, body, {}, timeout=3600)  # a slow computer takes a long time
         return self.reply(data)
 
-    def _stream(self, url, body, running, stop):
+    @staticmethod
+    def _close(link):
+        answer = link.get("response")
+        if answer is not None:
+            try:   # (shut down first: a read another thread is blocked in then ends at once)
+                answer.fp.raw._sock.shutdown(socket.SHUT_RDWR)
+            except Exception:
+                pass
+            try:
+                answer.close()   # Ollama sees the connection go, and stops generating
+            except Exception:
+                pass
+
+    def _stream(self, url, body, running, stop, link=None):
         """The same answer, piece by piece: each piece of text goes to on_text, the whole comes back."""
+        link = link if link is not None else {}
         request = urllib.request.Request(url, json.dumps({**body, "stream": True}).encode(),
                                          {"Content-Type": "application/json", **agent.gateway_headers(url)})
         words, calls, last = [], [], {}
         try:
             with urllib.request.urlopen(request, timeout=3600) as answer:
+                link["response"] = answer
+                if stop.is_set():
+                    return {"message": {"content": "", "tool_calls": []}}
                 for raw in answer:
+                    link["alive"], link["lines"] = time.monotonic(), link.get("lines", 0) + 1
                     if stop.is_set():
                         break
                     last = json.loads(raw)
@@ -165,10 +199,14 @@ class Ollama:
                         raise agent.ProviderError(last["error"])
                     message = last.get("message") or {}
                     calls += message.get("tool_calls") or []
+                    if message.get("thinking") and self.on_thinking:
+                        running.call_soon_threadsafe(self.on_thinking)
                     if message.get("content"):
                         words.append(message["content"])
                         running.call_soon_threadsafe(self.on_text, message["content"])
-        except OSError as e:
+        except (OSError, ValueError) as e:
+            if stop.is_set():   # closed on purpose (stopped, or given up): nothing to report
+                return {**last, "message": {"content": "".join(words), "tool_calls": calls}}
             raise agent.ProviderError(f"The model couldn't answer: {e}") from None
         return {**last, "message": {"content": "".join(words), "tool_calls": calls}}
 

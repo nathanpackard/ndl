@@ -43,6 +43,7 @@ from .shell import command_refusal
 VERSION = "2.39.0"
 HERE = ("127.0.0.1", "localhost", "::1")
 CONTEXT_HEADER = "x-assistant-context"
+HEARTBEAT = 5    # seconds between a followed turn's signs of life
 
 
 class LimitView(Reply):
@@ -293,6 +294,7 @@ class ConversationView(Reply):
     title: str = ""
     mode: str = ""
     busy: bool = False
+    run: dict[str, Any] = Field(default_factory=dict, description="what a running turn is doing: state (idle, model, tool, check), since, last_activity, quiet")
     turns: list[Turn] = Field(default_factory=list)
     queue: list[QueueItem] = Field(default_factory=list)
 
@@ -637,19 +639,25 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
             if not c or not c.busy:
                 yield f"data: {json.dumps({'type': 'idle'})}\n\n"
                 return
+            yield f"data: {json.dumps({'type': 'heartbeat', **c.run_view()})}\n\n"
             q = c.subscribe()
             try:
                 past = c.record["turns"][-1]["events"][since:] if c.record["turns"] else []
                 for ev in past:
                     yield f"data: {json.dumps(ev)}\n\n"
+                handing_off = False    # a turn ended with messages queued: the next begins in a moment, in this stream
                 while True:
                     try:
-                        ev = await asyncio.wait_for(q.get(), 15)
+                        ev = await asyncio.wait_for(q.get(), 10 if handing_off else HEARTBEAT)
                     except asyncio.TimeoutError:
-                        yield ": still working\n\n"  # keeps the connection open
+                        if handing_off:
+                            yield f"data: {json.dumps({'type': 'idle'})}\n\n"
+                            return
+                        yield f"data: {json.dumps({'type': 'heartbeat', **c.run_view()})}\n\n"   # a sign of life, and what it is doing
                         continue
                     yield f"data: {json.dumps(ev)}\n\n"
-                    if ev["type"] == "done":
+                    handing_off = ev["type"] == "done" and (ev.get("queued") or 0) > 0
+                    if ev["type"] == "done" and not handing_off:
                         return
             finally:
                 c.unsubscribe(q)

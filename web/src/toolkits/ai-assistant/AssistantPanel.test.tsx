@@ -52,6 +52,123 @@ describe("AssistantPanel", () => {
     expect(server.unknown).toEqual([]);
   });
 
+  it("joins the next turn when the record says it is still working after one ended", async () => {
+    let reads = 0;
+    const server = fakeServer({
+      "GET /api/assistant": () => overview(),
+      "GET /api/assistant/conversations/{cid}/stream": () => sse({ type: "text", text: "Step one." }, { type: "done", cost: 0, error: false, queued: 1 }),
+      // busy on the first read (the page opening) and the second (just after the turn ended: the queued message started the next one), then not
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c1", title: "", mode: "chat", busy: ++reads <= 2, queue: [],
+        turns: [{ time: 1, text: "go", cost: 0, events: [{ type: "text", text: "Step one." }] }] }),
+    });
+    render(<AssistantPanel conversation="c1" />);
+    await waitFor(() => expect(server.calls("GET /api/assistant/conversations/{cid}/stream").length).toBe(2), { timeout: 4000 });
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull(), { timeout: 4000 });  // and settles when it is over
+  });
+
+  it("goes on into the next turn in the same stream when a queued message starts as one ends", async () => {
+    let streams = 0;
+    const server = fakeServer({
+      "GET /api/assistant": () => overview(),
+      "GET /api/assistant/conversations/{cid}/stream": () => (++streams, sse({ type: "text", text: "Part one." }, { type: "done", cost: 0, error: false, queued: 1 },
+        { type: "start", text: "and then this" }, { type: "text", text: "Part two." }, { type: "done", cost: 0, error: false, queued: 0 })),
+      // (the record, as it is once both turns are over: what the page read from the stream is what the record says)
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c1", title: "", mode: "chat", busy: streams === 0, queue: [],
+        turns: streams === 0 ? [{ time: 1, text: "go", cost: 0, events: [] }] : [
+          { time: 1, text: "go", cost: 0, events: [{ type: "text", text: "Part one." }] },
+          { time: 2, text: "and then this", cost: 0, events: [{ type: "text", text: "Part two." }] }] }),
+    });
+    render(<AssistantPanel conversation="c1" />);
+    expect(await screen.findByText("Part two.")).toBeTruthy();
+    expect(screen.getByText("Part one.")).toBeTruthy();
+    expect(screen.getByText("and then this")).toBeTruthy();                     // the next turn is shown, as the person wrote it
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    expect(server.calls("GET /api/assistant/conversations/{cid}/stream").length).toBe(1);   // one stream, not a second one joined later
+  });
+
+  it("says Working only while the server says a turn is running and has been heard from", async () => {
+    fakeServer({
+      "GET /api/assistant": () => overview(),
+      "GET /api/assistant/conversations/{cid}/stream": () => sse({ type: "heartbeat", state: "tool", quiet: 0 }),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c1", title: "", mode: "chat", busy: true, queue: [],
+        turns: [{ time: Date.now() / 1000, text: "go", cost: 0, events: [] }] }),
+    });
+    render(<AssistantPanel conversation="c1" />);
+    expect((await screen.findByRole("status")).textContent).toMatch(/Working/);
+    cleanup();
+    // the server says nothing is running (though the page last heard "busy"): never Working
+    fakeServer({
+      "GET /api/assistant": () => overview(),
+      "GET /api/assistant/conversations/{cid}/stream": () => sse({ type: "heartbeat", state: "idle" }),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c1", title: "", mode: "chat", busy: true, queue: [],
+        turns: [{ time: Date.now() / 1000, text: "go", cost: 0, events: [] }] }),
+    });
+    render(<AssistantPanel conversation="c1" />);
+    await screen.findByLabelText("Message to Chef");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.queryByText(/Working/)).toBeNull();
+  });
+
+  it("says it lost contact when nothing is heard for 15 seconds, and Retry joins the turn again", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      let streams = 0;
+      const server = fakeServer({
+        "GET /api/assistant": () => overview(),
+        "GET /api/assistant/conversations/{cid}/stream": () => (++streams === 1 ? new Promise(() => {}) : sse({ type: "heartbeat", state: "model" })), // the first goes quiet
+        "GET /api/assistant/conversations/{cid}": () => ({ id: "c1", title: "", mode: "chat", busy: true, queue: [],
+          turns: [{ time: Date.now() / 1000, text: "go", cost: 0, events: [] }] }),
+      });
+      render(<AssistantPanel conversation="c1" />);
+      expect((await screen.findByRole("status")).textContent).toMatch(/Working/);
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect((await screen.findByRole("status")).textContent).toMatch(/Lost contact/);
+      expect(screen.queryByText(/Working/)).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(server.calls("GET /api/assistant/conversations/{cid}/stream").length).toBe(2);
+      expect((await screen.findByRole("status")).textContent).toMatch(/Working/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts the time from when the turn began, not from when the page showed it", async () => {
+    fakeServer({
+      "GET /api/assistant": () => overview(),
+      "GET /api/assistant/conversations/{cid}/stream": () => sse({ type: "text", text: "Part one." }),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c1", title: "", mode: "chat", busy: true, queue: [],
+        turns: [{ time: Date.now() / 1000 - 195, text: "go", cost: 0, events: [{ type: "tool", text: "Reading" }] }] }),
+    });
+    render(<AssistantPanel conversation="c1" />);
+    expect(await screen.findByText(/Working · Reading · 3:1\d/)).toBeTruthy();
+  });
+
+  it("shows the model's words and that it is thinking as they come", async () => {
+    fakeServer({
+      "GET /api/assistant": () => overview(),
+      "GET /api/assistant/conversations/{cid}/stream": () => sse({ type: "thinking" }, { type: "delta", text: "Let me look at" }, { type: "delta", text: " the server." }),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c1", title: "", mode: "chat", busy: true, queue: [],
+        turns: [{ time: Date.now() / 1000, text: "go", cost: 0, events: [] }] }),
+    });
+    render(<AssistantPanel conversation="c1" />);
+    expect(await screen.findByText(/Let me look at the server\./)).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toMatch(/Writing/);
+  });
+
+  it("takes up a stream that dropped before the turn was over", async () => {
+    let streams = 0;
+    const server = fakeServer({
+      "GET /api/assistant": () => overview(),
+      "GET /api/assistant/conversations/{cid}/stream": () => (++streams === 1 ? sse({ type: "text", text: "Part one." })
+        : sse({ type: "text", text: "Part two." }, { type: "done", cost: 0, error: false, queued: 0 })),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c1", title: "", mode: "chat", busy: streams < 2, queue: [],
+        turns: [{ time: 1, text: "go", cost: 0, events: [{ type: "text", text: "Part one." }] }] }),
+    });
+    render(<AssistantPanel conversation="c1" />);
+    await waitFor(() => expect(server.calls("GET /api/assistant/conversations/{cid}/stream").length).toBe(2), { timeout: 4000 });
+  });
+
   it("folds a run of reading lines into one, and hides a finished change until asked", async () => {
     const answered = { ...permission, verdict: "approved" };
     const tools = ["Reading the notes", "Searching the book", "Reading part 2"].map((text) => ({ type: "tool", text }));

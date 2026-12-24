@@ -68,9 +68,10 @@ TOOLS = [
                       "required": ["questions"]}},
 ]
 
-SYSTEM = """You are a careful software engineer working in the app's folder ({root}), with tools to read, search,
+SYSTEM = """You are a careful software engineer working in the app's folder, which is your working directory: every tool and
+command already runs there, so use paths relative to it and never cd. You have tools to read, search,
 edit and write its files and to run the commands you're allowed. Work in small, checked steps: read before you
-change, change only what's needed, and say plainly what you did. Paths may be relative to the app's folder."""
+change, change only what's needed, and say plainly what you did."""
 
 
 @dataclass
@@ -120,6 +121,11 @@ def provider_limit(name, err):
 # the provider asks; up to this long in all, in one turn.
 RATE_WAIT_TOTAL = 300
 RATE_WAIT_DEFAULT = 30
+
+
+class StalledError(ProviderError):
+    """The model stopped answering mid-call (nothing arrived for too long): the call was dropped, and a connection
+    left open would only have kept the computer busy."""
 
 
 class BusyError(ProviderError):
@@ -195,19 +201,28 @@ def trim(messages, keep=60):
 
 # ---------------------------------------------------------------- the loop
 
+class Usage(dict):
+    """The tokens used ({"input_tokens", "output_tokens"}); `capped` says the loop stopped at its step limit while the
+    model was still asking for tools (so the turn isn't finished: it is carried on, never ended silently)."""
+    capped = False
+
+
 async def run(provider, system, messages, gate, root, on_event=lambda kind, data: None, should_stop=lambda: False,
-              max_steps=80, on_usage=lambda usage: None, before_request=lambda: None, tools=None, handlers=None):
+              max_steps=80, on_usage=lambda usage: None, before_request=lambda: None, tools=None, handlers=None,
+              mounts=None):
     """Talk with the provider until it stops asking for tools (or the person stops it). `messages` is extended in
     place (so the conversation carries on next turn), and stays valid if a call fails partway (it always ends with
-    the person's message or tool results). on_event("text", str), on_event("tool", (name, input)) and
+    the person's message or tool results). `mounts` is {alias: real folder} outside the root that may be named by its
+    alias (the model never sees where on this computer anything is). on_event("text", str), on_event("tool", (name, input)) and
     on_event("notice", str) report what happens. before_request() runs before each request and may raise to stop
     (a plan's limit: the messages stay valid). Returns the total usage {"input_tokens", "output_tokens"}."""
-    usage, waited = {"input_tokens": 0, "output_tokens": 0}, [0.0]
-    for _ in range(max_steps):
+    usage, waited = Usage(input_tokens=0, output_tokens=0), [0.0]
+    for step in range(max_steps):
         if should_stop():
             break
         shrink(messages)
         before_request()
+        on_event("state", "model")
         reply = await _complete(provider, system, messages, on_event, should_stop, waited, tools)
         on_usage(reply.usage)  # (one request made: counted for the page's meter)
         for k in usage:
@@ -221,8 +236,10 @@ async def run(provider, system, messages, gate, root, on_event=lambda kind, data
             break
         results = []
         for c in calls:
-            name, inp = c["name"], absolute(c.get("input") or {}, root)
+            name, inp = c["name"], absolute(c.get("input") or {}, root, mounts)
+            inp = _unquote_cd(name, inp, root)
             on_event("tool", (name, inp))
+            on_event("state", "tool")
             if should_stop():
                 out, error = "Stopped by the person before this ran.", True
             else:
@@ -235,17 +252,45 @@ async def run(provider, system, messages, gate, root, on_event=lambda kind, data
                         out, error = await handlers[name](name, allowed), False
                     else:
                         out, error = await asyncio.to_thread(execute, name, allowed, root)
-            results.append({"type": "tool_result", "tool_use_id": c["id"], "content": out[:MAX_OUT], "is_error": error})
+            results.append({"type": "tool_result", "tool_use_id": c["id"], "content": scrub(out, root, mounts)[:MAX_OUT],
+                            "is_error": error})
         messages.append({"role": "user", "content": results})
+        usage.capped = step == max_steps - 1 and not should_stop()
     return usage
 
 
-def absolute(inp, root):
-    """Paths in a tool call made absolute inside the app's folder (so the gate judges where it really reaches)."""
+def absolute(inp, root, mounts=None):
+    """Paths in a tool call made absolute inside the app's folder (so the gate judges where it really reaches). A path
+    that starts with a mount's alias is that folder's."""
     inp = dict(inp)
     for key in ("file_path", "path"):
         if inp.get(key) and not os.path.isabs(str(inp[key])):
-            inp[key] = str((Path(root) / str(inp[key])).resolve())
+            value = str(inp[key])
+            alias = next((a for a in (mounts or {}) if value == a or value.startswith(a.rstrip("/") + "/")), None)
+            base = Path(mounts[alias]) / value[len(alias):].lstrip("/") if alias else Path(root) / value
+            inp[key] = str(base.resolve())
+    return inp
+
+
+def scrub(text, root, mounts=None):
+    """What the model reads, without where on this computer anything is: a mount's folder is its alias, the app's
+    folder is "." (a path inside it is relative)."""
+    text = str(text)
+    for alias, real in sorted((mounts or {}).items(), key=lambda m: -len(str(m[1]))):
+        for form in {str(real), str(Path(real).resolve())}:
+            text = text.replace(form, alias.rstrip("/"))
+    for form in sorted({str(root), str(Path(root).resolve())}, key=len, reverse=True):
+        text = text.replace(form + "/", "").replace(form, ".")
+    return text
+
+
+def _unquote_cd(name, inp, root):
+    """A command that begins `cd <the app's folder> &&` is the same command: commands already run there."""
+    cmd = inp.get("command")
+    if name == "Bash" and isinstance(cmd, str):
+        m = re.match(r"\s*cd\s+(\S+)\s*(?:&&|;)\s*(.+)$", cmd, re.S)
+        if m and m.group(1).strip("\"'") in {str(root), str(Path(root).resolve()), ".", "./"}:
+            return {**inp, "command": m.group(2)}
     return inp
 
 
@@ -258,7 +303,7 @@ def execute(name, inp, root):
     except KeyError:
         return f"There's no tool called {name}.", True
     except Exception as e:  # a tool's failure is the AI's to read and work around
-        return f"{type(e).__name__}: {e}", True
+        return scrub(f"{type(e).__name__}: {e}", root), True
 
 
 def _read(inp, root):
@@ -282,9 +327,17 @@ def _files(base):
             yield p
 
 
+def _rel(p, root):
+    """A path relative to the app's folder when it is inside it (else as it is: a mount's, scrubbed to its alias)."""
+    try:
+        return str(Path(p).relative_to(root))
+    except ValueError:
+        return str(p)
+
+
 def _glob(inp, root):
     base = Path(inp.get("path") or root)
-    found = [str(p.relative_to(root)) for p in sorted(base.glob(inp["pattern"]))
+    found = [_rel(p, root) for p in sorted(base.glob(inp["pattern"]))
              if p.is_file() and _within(p, base) and not SKIP & set(p.relative_to(base).parts)][:300]
     return "\n".join(found) or "No files match."
 
@@ -298,7 +351,7 @@ def _grep(inp, root):
         try:
             for n, line in enumerate(p.read_text(encoding="utf-8", errors="strict").splitlines(), 1):
                 if rx.search(line):
-                    out.append(f"{p.relative_to(root) if root in p.parents else p}:{n}: {line[:300]}")
+                    out.append(f"{_rel(p, root)}:{n}: {line[:300]}")
                     if len(out) >= 200:
                         return "\n".join(out) + "\n… (more matches: narrow the search)"
         except (UnicodeDecodeError, OSError):

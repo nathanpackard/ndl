@@ -461,6 +461,224 @@ class OtherModels(unittest.TestCase):
         self.assertIn("The cold day.", sent)
         self.assertNotIn("loop", a.view("c1"))  # kept for the model, not sent to the page
 
+    def test_a_round_that_reaches_the_step_limit_says_so_and_carries_on(self):
+        from server.toolkits.ai_assistant import engine
+        model = FakeModel(*[[call("Read", file_path="a.md")]] * 9)
+        a = self.assistant(model)
+        with mock.patch.object(engine, "MAX_STEPS", 2):
+            self.send(a, "read it again and again")
+            conv = a.conversation("c1")
+            asyncio.run(asyncio.sleep(0))
+        notes = [e["text"] for t in conv.record["turns"] for e in t["events"] if e["type"] == "note"]
+        self.assertEqual([n for n in notes if "carrying on" in n], ["Stopped after 2 steps, carrying on"] * engine.CAP_CARRY_ONS)
+        self.assertIn("step limit", notes[-1])                         # then it stops, and says how to go on
+        self.assertEqual(len(model.asked), 2 * (1 + engine.CAP_CARRY_ONS))
+        self.assertEqual(engine.LOCAL_MAX_STEPS > engine.MAX_STEPS, True)
+
+    def test_a_running_turn_says_what_it_is_doing_and_every_sign_of_life_counts(self):
+        seen = []
+
+        class Watching(FakeModel):
+            on_thinking = None
+
+            async def complete(self, system, messages, tools):
+                seen.append((conv.run["state"], conv.run["last_activity"]))
+                if self.on_thinking and len(seen) == 1:
+                    for _ in range(3):   # thinking tokens: not shown (at most one a second), but each one is a sign of life
+                        before = conv.run["last_activity"]
+                        await asyncio.sleep(0.02)
+                        self.on_thinking()
+                        assert conv.run["last_activity"] > before
+                return await super().complete(system, messages, tools)
+
+        model = Watching([call("Read", file_path="a.md")], [said("Cold.")])
+        a = self.assistant(model)
+        conv = a.conversation("c1")
+        states = []
+        original = conv.mark
+        conv.mark = lambda state: (states.append(state), original(state))[1]
+        self.send(a, "read a.md")
+        self.assertEqual(states[0], "model")
+        self.assertIn("tool", states)
+        self.assertEqual(states[-1], "idle")
+        self.assertEqual([s for s, _ in seen], ["model", "model"])
+        view = a.view("c1")
+        self.assertEqual((view["busy"], view["run"]["state"], view["run"]["quiet"]), (False, "idle", 0.0))
+        self.assertGreater(conv.run["last_activity"], conv.run["since"] - 1)
+
+    def test_a_thinking_model_keeps_the_run_alive(self):
+        class Thinker(FakeModel):
+            on_text = on_thinking = None
+
+            async def complete(self, system, messages, tools):
+                for _ in range(3):
+                    await asyncio.sleep(0.02)
+                    self.on_thinking()
+                return await super().complete(system, messages, tools)
+
+        a = self.assistant(Thinker([said("Hm.")]))
+        conv = a.conversation("c1")
+        times = []
+        original = conv.touch
+        conv.touch = lambda: (times.append(time.time()), original())[1]
+        self.send(a, "think")
+        self.assertGreaterEqual(len(times), 3)       # one for each thinking line, though few were said
+        self.assertEqual(sum(e["type"] == "thinking" for t in conv.record["turns"] for e in t["events"]), 0)   # (they are not recorded)
+
+    def test_the_stream_sends_heartbeats_and_goes_on_into_the_next_queued_turn(self):
+        import threading
+        a = self.assistant(FakeModel())
+        conv = a.conversation("c1")
+        conv.busy = True
+        conv.mark("tool")
+
+        def later():
+            time.sleep(0.35)
+            conv.emit({"type": "text", "text": "Part one."})
+            conv.emit({"type": "done", "cost": 0, "error": False, "queued": 1})   # a queued message starts the next turn
+            time.sleep(0.2)
+            conv.emit({"type": "start", "turn": 1, "text": "and this"})
+            conv.emit({"type": "text", "text": "Part two."})
+            conv.emit({"type": "done", "cost": 0, "error": False, "queued": 0})
+        app = FastAPI()
+        app.include_router(router(a))
+        with mock.patch("server.toolkits.ai_assistant.HEARTBEAT", 0.1), TestClient(app) as http:
+            threading.Thread(target=later, daemon=True).start()
+            body = http.get("/api/assistant/conversations/c1/stream").text
+            view = http.get("/api/assistant/conversations/c1").json()
+        events = [json.loads(l[6:]) for l in body.splitlines() if l.startswith("data: ")]
+        self.assertEqual(events[0]["type"], "heartbeat")             # at once: what it is doing
+        self.assertEqual(events[0]["state"], "tool")
+        self.assertGreaterEqual(sum(e["type"] == "heartbeat" for e in events), 3)
+        kinds = [e["type"] for e in events if e["type"] != "heartbeat"]
+        self.assertEqual(kinds, ["text", "done", "start", "text", "done"])    # one stream across both turns
+        self.assertEqual(view["run"]["state"], "tool")
+
+    def test_no_absolute_host_path_reaches_the_model(self):
+        model = FakeModel([call("Read", file_path="missing.md")], [call("Grep", pattern="cold")],
+                          [call("Glob", pattern="*.md")], [call("Read", file_path="../outside.txt")],
+                          [call("Read", file_path="nope.md")],
+                          [said("done")])
+        data = self.home / "data"
+        a = self.assistant(model, mounts=lambda: {"shared/data": str(data)})
+        self.send(a, "look around")
+        seen = json.dumps([model.asked[-1][1], [m[0] for m in model.asked]])
+        for real in (str(self.root), str(self.root.resolve()), str(self.home), str(data)):
+            self.assertNotIn(real, seen)
+        self.assertIn("a.md", seen)
+        self.assertIn("working directory", model.asked[0][0].replace("\n", " "))
+
+    def test_a_mounted_folder_is_read_and_listed_by_its_alias(self):
+        data = self.home / "data"
+        data.mkdir()
+        (data / "x.txt").write_text("in the data folder")
+        model = FakeModel([call("Read", file_path="shared/data/x.txt")], [call("Glob", pattern="*.txt", path="shared/data")],
+                          [said("done")])
+
+        async def allow(name, inp, ctx):
+            return SimpleNamespace(behavior="allow", updated_input=inp)
+        messages = [{"role": "user", "content": "go"}]
+        asyncio.run(loop.run(model, "sys", messages, allow, str(self.root), mounts={"shared/data": str(data)}))
+        seen = json.dumps(messages)
+        self.assertIn("in the data folder", seen)
+        self.assertIn("shared/data/x.txt", seen)
+        self.assertNotIn(str(data), seen)
+
+    def test_a_local_model_that_is_thinking_is_heard_and_its_words_are_streamed(self):
+        from server.toolkits.ai_assistant import ollama as ollama_mod
+        lines = [b'{"message": {"thinking": "hm"}}\n', b'{"message": {"thinking": "ok"}}\n', b'{"message": {"content": "Hi"}}\n',
+                 b'{"message": {"content": " there", "tool_calls": []}, "done": true}\n']
+
+        class Answer(list):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        heard, thought = [], []
+        model = ollama_mod.Ollama("m")
+        model.on_text, model.on_thinking = heard.append, lambda: thought.append(1)
+        now = SimpleNamespace(call_soon_threadsafe=lambda f, *a: f(*a))
+        with mock.patch("urllib.request.urlopen", return_value=Answer(lines)):
+            data = model._stream("http://x/api/chat", {}, now, __import__("threading").Event())
+        self.assertEqual((heard, len(thought)), (["Hi", " there"], 2))
+        self.assertEqual(data["message"]["content"], "Hi there")
+
+    def test_a_model_that_stops_answering_is_tried_again_once_then_the_person_chooses(self):
+        class Stuck(FakeModel):
+            async def complete(self, system, messages, tools):
+                raise loop.StalledError("nothing for 120 seconds")
+        a = self.assistant(Stuck())
+        first = self.send(a, "read a.md")
+        retry = next(e for e in first["events"] if e["type"] == "retry")
+        self.assertIn("trying again", retry["why"])
+        self.assertFalse(retry.get("choose"))
+        again = self.send(a, retry["again"])
+        retry = [e for e in again["events"] if e["type"] == "retry"][-1]
+        self.assertTrue(retry["choose"])
+        self.assertIn("stopped answering again", retry["why"])
+
+    def test_a_local_call_that_goes_quiet_is_given_up_and_its_connection_closed(self):
+        import http.server
+        import threading
+        from server.toolkits.ai_assistant import ollama as ollama_mod
+        closed = threading.Event()
+
+        class Quiet(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"message": {"thinking": "hm"}}\n')
+                self.wfile.flush()
+                try:
+                    while not closed.is_set():          # says nothing more, and notices when the other side goes
+                        self.connection.settimeout(0.2)
+                        try:
+                            if self.connection.recv(1) == b"":
+                                closed.set()
+                        except TimeoutError:
+                            pass
+                except OSError:
+                    closed.set()
+
+            def log_message(self, *a):
+                pass
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiet)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.shutdown)
+        model = ollama_mod.Ollama("m")
+        model.on_text = lambda piece: None
+        with mock.patch.dict(os.environ, {"BUGALUG_OLLAMA": f"http://127.0.0.1:{httpd.server_address[1]}"}), \
+                mock.patch.object(ollama_mod, "IDLE_SECONDS", 1.0), mock.patch.object(ollama_mod, "FIRST_SECONDS", 1.0):
+            with self.assertRaises(loop.StalledError):
+                asyncio.run(model.complete("s", [{"role": "user", "content": "hi"}], []))
+        self.assertTrue(closed.wait(3), "the connection was left open")
+        closed.clear()   # and Stop does the same, at once
+
+        async def stopped():
+            work = asyncio.ensure_future(model.complete("s", [{"role": "user", "content": "hi"}], []))
+            await asyncio.sleep(0.5)
+            work.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await work
+        with mock.patch.dict(os.environ, {"BUGALUG_OLLAMA": f"http://127.0.0.1:{httpd.server_address[1]}"}):
+            asyncio.run(stopped())
+        self.assertTrue(closed.wait(3), "Stop left the connection open")
+
+    def test_a_cd_into_the_apps_folder_is_dropped_and_scrubbed_from_what_is_read(self):
+        root = "/home/someone/git/app"
+        self.assertEqual(loop._unquote_cd("Bash", {"command": f"cd {root} && python3 tests/check.py"}, root)["command"],
+                         "python3 tests/check.py")
+        self.assertEqual(loop._unquote_cd("Bash", {"command": "cd /elsewhere && ls"}, root)["command"], "cd /elsewhere && ls")
+        self.assertEqual(loop.scrub(f"FileNotFoundError: '{root}/src/a.py' in {root}", root), "FileNotFoundError: 'src/a.py' in .")
+        self.assertEqual(loop.scrub("/d/x/y.txt", root, {"shared/x": "/d/x"}), "shared/x/y.txt")
+
+    def test_a_refused_cd_is_told_to_leave_it_out(self):
+        from server.toolkits.ai_assistant import shell
+        hint = shell.command_hint("cd /x && python3 -m unittest", "cd isn't one of the commands that run here")
+        self.assertIn("working directory", hint)
+
     def test_a_busy_provider_keeps_the_work_and_offers_to_try_again(self):
         class Busy(FakeModel):
             async def complete(self, system, messages, tools):

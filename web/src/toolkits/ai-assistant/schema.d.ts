@@ -841,6 +841,13 @@ export interface components {
              * @default false
              */
             busy: boolean;
+            /**
+             * Run
+             * @description what a running turn is doing: state (idle, model, tool, check), since, last_activity, quiet
+             */
+            run: {
+                [key: string]: unknown;
+            };
             /** Turns */
             turns: components["schemas"]["Turn"][];
             /** Queue */

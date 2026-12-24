@@ -105,6 +105,8 @@ def git_never(word):
 # A refused command, and the way that works instead, so a lighter model stops guessing variants (one tried curl, ls,
 # rm, git commit, a heredoc and a scratch script in turn). An app can add or replace entries (`extra`, first match wins).
 COMMAND_HINTS = [
+    (("cd", "pushd", "popd"), "Every command already runs in the app's folder, your working directory: leave out cd and "
+                              "use paths relative to it."),
     (("ls", "find", "tree", "du"), "To list files, use the Glob tool."),
     (("cat", "head", "tail", "less", "more", "sed", "awk", "nl"), "To read a file, use the Read tool (offset and "
                                                                     "limit read a part)."),
