@@ -21,11 +21,13 @@ from pydantic import BaseModel, Field
 
 from ..app_server import Reply
 from . import github
+from .branches import Branches, slug
+from .collab import collab_router
 from .history import History
 from .library import Library, bugalug_home
 from .share import Sharing, clone, folders
 
-VERSION = "1.5.0"
+VERSION = "1.12.0"
 
 
 class ContextItem(Reply):
@@ -414,8 +416,9 @@ def schema_app() -> FastAPI:
     app.include_router(library_router(Library("schema")))
     app.include_router(history_router(lambda: None))
     app.include_router(sharing_router(lambda id: None))
+    app.include_router(collab_router(lambda: None, lambda: "me"))
     return app
 
 
 __all__ = ["Library", "History", "Sharing", "clone", "folders", "library_router", "history_router", "sharing_router",
-           "schema_app", "bugalug_home"]
+           "schema_app", "bugalug_home", "Branches", "slug", "collab_router"]

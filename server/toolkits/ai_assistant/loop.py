@@ -29,6 +29,13 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
+try:
+    from ..app_server import caller                  # (the person behind this request: accounts-design.md section 2)
+    caller_headers = caller.caller_headers
+except ImportError:                                  # (this file used on its own)
+    def caller_headers():
+        return {}
+
 SKIP = {".git", "node_modules", ".venv", "__pycache__", ".pytest_cache", "dist"}
 MAX_OUT = 15000          # characters of a tool's result the AI sees (it can read on with offset/limit)
 KEY_VARS = ("ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY")
@@ -227,7 +234,7 @@ async def run(provider, system, messages, gate, root, on_event=lambda kind, data
                     if handlers and name in handlers:  # a tool of the caller's own
                         out, error = await handlers[name](name, allowed), False
                     else:
-                        out, error = await asyncio.get_running_loop().run_in_executor(None, execute, name, allowed, root)
+                        out, error = await asyncio.to_thread(execute, name, allowed, root)
             results.append({"type": "tool_result", "tool_use_id": c["id"], "content": out[:MAX_OUT], "is_error": error})
         messages.append({"role": "user", "content": results})
     return usage
@@ -341,6 +348,13 @@ def gateway():
     return os.environ.get("BUGALUG_AI_URL", "").rstrip("/")
 
 
+def gateway_headers(url):
+    """The ticket of the person behind this request, for a call to the gateway and to nothing else (never to a provider's own address).
+    Call it where the request's context is still there: `asyncio.to_thread` copies it into a thread, `run_in_executor` does not."""
+    base = gateway()
+    return caller_headers() if base and (url == base or url.startswith(base + "/")) else {}
+
+
 def endpoint(provider, url):
     """A provider's address: its own, or the same call through the gateway when there is one."""
     base = gateway()
@@ -351,7 +365,7 @@ def endpoint(provider, url):
 
 
 def _post(url, body, headers, timeout=600):
-    req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", **headers})
+    req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", **headers, **gateway_headers(url)})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read())
@@ -389,9 +403,9 @@ class Anthropic:
                 "tools": [{"name": t["name"], "description": t["description"], "input_schema": t["input_schema"]}
                           for t in tools]}
         try:
-            data = await asyncio.get_running_loop().run_in_executor(None, lambda: _post(
+            data = await asyncio.to_thread(_post,
                 endpoint("anthropic", "https://api.anthropic.com/v1/messages"), body,
-                {"x-api-key": self.key, "anthropic-version": "2023-06-01"}))
+                {"x-api-key": self.key, "anthropic-version": "2023-06-01"})
         except ProviderError as e:
             raise provider_limit("Anthropic", str(e)) or e from None
         content = [b if b.get("type") != "tool_use" else {"type": "tool_use", "id": b["id"], "name": b["name"],
@@ -410,7 +424,7 @@ class ClaudeLogin:
     async def complete(self, system, messages, tools):
         body = {"model": f"claude:{self.model}", "system": system, "messages": _neutral_only(messages),
                 "tools": [{"name": t["name"], "description": t["description"], "input_schema": t["input_schema"]} for t in tools]}
-        data = await asyncio.get_running_loop().run_in_executor(None, lambda: _post(f"{gateway()}/claude/complete", body, {}))
+        data = await asyncio.to_thread(_post, f"{gateway()}/claude/complete", body, {})
         content = [b if b.get("type") != "tool_use" else {"type": "tool_use", "id": b["id"], "name": b["name"], "input": b.get("input") or {}}
                    for b in data.get("content", []) if b.get("type") in ("text", "tool_use")]
         return Reply(content, data.get("stop", "end_turn"), data.get("usage") or {})
@@ -478,8 +492,8 @@ class Google:
     async def complete(self, system, messages, tools):
         body = self.body(system, messages, tools)
         try:
-            data = await asyncio.get_running_loop().run_in_executor(None, lambda: _post(
-                f"{endpoint('google', self.BASE)}/models/{self.model}:generateContent", body, {"x-goog-api-key": self.key}))
+            data = await asyncio.to_thread(_post,
+                f"{endpoint('google', self.BASE)}/models/{self.model}:generateContent", body, {"x-goog-api-key": self.key})
         except ProviderError as e:
             err = str(e)
             if err.startswith("429") or "RESOURCE_EXHAUSTED" in err:  # (a 503 is "busy": retried as such by run)
@@ -496,7 +510,7 @@ MODEL_LISTS = {"anthropic": ("https://api.anthropic.com/v1/models", "x-api-key",
 def list_models(provider, key, timeout=8):
     """The provider's list of models for this key (also how a key is tested: it costs nothing)."""
     url, header, value = MODEL_LISTS[provider]
-    req = urllib.request.Request(endpoint(provider, url), headers={header: value.format(key),
+    req = urllib.request.Request(endpoint(provider, url), headers={header: value.format(key), **gateway_headers(endpoint(provider, url)),
                                                **({"anthropic-version": "2023-06-01"} if provider == "anthropic" else {})})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -557,9 +571,9 @@ class OpenAI:
     async def complete(self, system, messages, tools):
         body = self.body(system, messages, tools)
         try:
-            data = await asyncio.get_running_loop().run_in_executor(None, lambda: _post(
+            data = await asyncio.to_thread(_post,
                 f"{endpoint('openai', self.base_url)}/chat/completions", body,
-                {"Authorization": f"Bearer {self.key}"}))
+                {"Authorization": f"Bearer {self.key}"})
         except ProviderError as e:
             raise provider_limit("OpenAI", str(e)) or e from None
         return self.reply(data)

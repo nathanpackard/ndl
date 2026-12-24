@@ -7,6 +7,7 @@ export type ContextItem = components["schemas"]["ContextItem"];
 export type ContextList = components["schemas"]["ContextList"];
 export type Change = components["schemas"]["Change"];
 export type Version = components["schemas"]["Version"];
+export type CollabStatus = components["schemas"]["TeamStatus"];
 
 export const contextsApi = createClient<paths>({ baseUrl: origin(), fetch: lateFetch });
 

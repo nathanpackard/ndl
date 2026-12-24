@@ -392,6 +392,12 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
               const ev = e as unknown as AssistantEvent;
               const own = renderEvent?.(e);
               if (own) return <div key={i}>{own}</div>;
+              if (isWork(ev)) {          // a run of "Reading…" lines is one line, opened on a click
+                if (i > 0 && isWork(t.events[i - 1] as unknown as AssistantEvent)) return null;
+                const run: AssistantEvent[] = [];
+                for (let j = i; j < t.events.length && isWork(t.events[j] as unknown as AssistantEvent); j++) run.push(t.events[j] as unknown as AssistantEvent);
+                return <WorkRun key={i} items={run} live={busy && n === turns.length - 1 && i + run.length === t.events.length} />;
+              }
               if (ev.type === "question") return <QuestionCard key={i} ev={ev} settled={n < turns.length - 1 || busy} onSend={(text) => send(text)} />;
               if (ev.type === "retry") return (
                 <div key={i} className="ai-refused">⏸ {ev.why}{" "}
@@ -452,7 +458,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
           </div>
         ))}
         {busy && live && <Markdown text={live.split("```")[0]} />}
-        {busy && <p className="ai-muted ai-working">Working…</p>}
+        {busy && <Status turn={turns[turns.length - 1]} live={live} />}
         {turns.length === 0 && (
           <div className="ai-choices">
             {suggestions.map((s) => <button key={s} onClick={() => send(s)}>{s}</button>)}
@@ -477,7 +483,8 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
           )}
         </div>
       )}
-      {queue.length > 0 && cid && <Queue api={api} cid={cid} items={queue} onChange={setQueue} name={name} busy={busy} onStop={stop} />}
+      {queue.length > 0 && cid && <Queue api={api} cid={cid} items={queue} onChange={setQueue} name={name} busy={busy} onStop={stop}
+        onEdit={(t) => { setDraft((d) => (d.trim() ? `${d.trimEnd()}\n\n${t}` : t)); box.current?.focus(); }} />}
       <form
         className="ai-composer"
         onSubmit={(e) => {
@@ -519,6 +526,46 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
 }
 
 const clock = (at: number) => new Date(at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+// Whether the assistant is working, waiting for the person, or idle, in one line that always says which: with what it is doing, for how long,
+// and, when nothing has happened for a while, that it may be stuck (Stop is beside the message box).
+function Status({ turn, live }: { turn?: { events: unknown[] }; live: string }) {
+  const events = (turn?.events ?? []) as unknown as AssistantEvent[];
+  const asking = events.some((e) => e.type === "permission" && !e.verdict) || events[events.length - 1]?.type === "question";
+  const last = [...events].reverse().find((e) => e.type === "tool");
+  const [now, setNow] = useState(Date.now());
+  const since = useRef({ at: Date.now(), mark: "" });
+  const started = useRef(Date.now());
+  const mark = `${events.length}:${live.length}`;
+  if (since.current.mark !== mark) since.current = { at: Date.now(), mark };
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const quiet = Math.floor((now - since.current.at) / 1000), total = Math.floor((now - started.current) / 1000);
+  const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  if (asking) return <p className="ai-status ai-status-ask" role="status">⏸ Waiting for you: answer above to go on</p>;
+  const doing = live ? "Writing" : last && "text" in last ? String(last.text) : "Thinking";
+  return (
+    <p className="ai-status ai-status-work" role="status">
+      <span className="ai-spin" aria-hidden="true" /> Working · {doing} · {clock(total)}
+      {quiet >= 60 && <em> · nothing new for {clock(quiet)}: it may be stuck, press Stop</em>}
+    </p>
+  );
+}
+
+// What the assistant looked at on the way (reads, searches, notes that something was left out): one line, and the list on a click.
+const isWork = (ev: AssistantEvent) => ev.type === "tool" || (ev.type === "refused" && /^Kept out of /.test(ev.text));
+
+function WorkRun({ items, live }: { items: AssistantEvent[]; live: boolean }) {
+  const text = (e: AssistantEvent) => String(("text" in e && e.text) || "");
+  const steps = items.filter((e) => e.type === "tool");
+  if (items.length === 1) return <Event ev={items[0]} onAnswer={() => {}} onUndo={() => {}} />;
+  const last = text(items[items.length - 1]);
+  return (
+    <details className="ai-run">
+      <summary className="ai-tool">{live ? `↳ ${last}` : `↳ ${steps.length} steps`}{live && steps.length > 1 ? ` (step ${steps.length})` : ""}</summary>
+      {items.map((e, i) => <Event key={i} ev={e} onAnswer={() => {}} onUndo={() => {}} />)}
+    </details>
+  );
+}
 
 function Event({ ev, onAnswer, onUndo }: { ev: AssistantEvent; onAnswer: (id: string, allow: boolean, note: string) => void; onUndo: (id: string) => void }) {
   switch (ev.type) {
@@ -562,7 +609,11 @@ function Permission({ ev, onAnswer, onUndo }: { ev: Extract<AssistantEvent, { ty
         {ev.where && <span className="ai-muted"> · {ev.where}</span>}
       </div>
       {/* The diff is made by the server, which escapes the text in it. */}
-      {ev.diff && <div className="ai-diff" dangerouslySetInnerHTML={{ __html: ev.diff }} />}
+      {ev.diff && waiting && <div className="ai-diff" dangerouslySetInnerHTML={{ __html: ev.diff }} />}
+      {/* (once answered, the change itself is a click away) */}
+      {ev.diff && !waiting && (
+        <details className="ai-was"><summary className="ai-muted ai-small">Show the change</summary><div className="ai-diff" dangerouslySetInnerHTML={{ __html: ev.diff }} /></details>
+      )}
       {waiting ? (
         <div className="ai-row">
           <input aria-label="Note (optional)" placeholder="Optional note: why, or what instead…" value={note} onChange={(e) => setNote(e.target.value)}
@@ -589,9 +640,7 @@ function Permission({ ev, onAnswer, onUndo }: { ev: Extract<AssistantEvent, { ty
   );
 }
 
-function Queue({ api, cid, items, onChange, name, busy, onStop }: { api: Api; cid: string; items: QueueItem[]; onChange: (q: QueueItem[]) => void; name: string; busy: boolean; onStop: () => void }) {
-  const [editing, setEditing] = useState<string | null>(null);
-  const [text, setText] = useState("");
+function Queue({ api, cid, items, onChange, name, busy, onStop, onEdit }: { api: Api; cid: string; items: QueueItem[]; onChange: (q: QueueItem[]) => void; name: string; busy: boolean; onStop: () => void; onEdit: (text: string) => void }) {
   const path = (qid: string) => ({ params: { path: { cid, qid } } });
   const refresh = async () => {
     const { data } = await api.GET("/api/assistant/conversations/{cid}/queue", { params: { path: { cid } } });
@@ -611,52 +660,20 @@ function Queue({ api, cid, items, onChange, name, busy, onStop }: { api: Api; ci
         {busy && <button className="ai-link" title={`Stop ${name}'s turn; what's waiting is sent straight after`} onClick={onStop}>Stop &amp; send now</button>}
       </div>
       <ol>
-        {items.map((q, n) =>
-          editing === q.id ? (
-            <li key={q.id} className="ai-q">
-              <textarea aria-label="Edit queued message" value={text} onChange={(e) => setText(e.target.value)} rows={2} />
-              <button
-                onClick={async () => {
-                  await api.PATCH("/api/assistant/conversations/{cid}/queue/{qid}", { ...path(q.id), body: { text, editing: false } });
-                  setEditing(null);
-                  refresh();
-                }}
-              >
-                Done
-              </button>
-            </li>
-          ) : (
-            <li key={q.id} className="ai-q">
-              <span className="ai-q-text">{q.text}</span>
-              <span className="ai-row">
-                <button
-                  className="ai-link"
-                  onClick={async () => {
-                    setText(q.text);
-                    setEditing(q.id);
-                    await api.PATCH("/api/assistant/conversations/{cid}/queue/{qid}", { ...path(q.id), body: { editing: true } });
-                  }}
-                >
-                  Edit
-                </button>
-                {n > 0 && (
-                  <button className="ai-link" aria-label="Move up" onClick={() => move(n, n - 1)}>
-                    ↑
-                  </button>
-                )}
-                <button
-                  className="ai-link"
-                  onClick={async () => {
-                    await api.DELETE("/api/assistant/conversations/{cid}/queue/{qid}", path(q.id));
-                    refresh();
-                  }}
-                >
-                  Cancel
-                </button>
-              </span>
-            </li>
-          ),
-        )}
+        {items.map((q, n) => (
+          <li key={q.id} className="ai-q">
+            <span className="ai-q-text" title={q.text}>{q.text}</span>
+            <span className="ai-row">
+              <button className="ai-link" title="Take it back into the message box to change it" onClick={async () => {
+                await api.DELETE("/api/assistant/conversations/{cid}/queue/{qid}", path(q.id));   // (if it was sent in the meantime there is nothing to take back)
+                onEdit(q.text);
+                refresh();
+              }}>Edit</button>
+              {n > 0 && <button className="ai-link" aria-label="Move up" onClick={() => move(n, n - 1)}>↑</button>}
+              <button className="ai-link" onClick={async () => { await api.DELETE("/api/assistant/conversations/{cid}/queue/{qid}", path(q.id)); refresh(); }}>Cancel</button>
+            </span>
+          </li>
+        ))}
       </ol>
     </div>
   );

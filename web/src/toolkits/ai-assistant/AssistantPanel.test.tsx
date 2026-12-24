@@ -52,9 +52,48 @@ describe("AssistantPanel", () => {
     expect(server.unknown).toEqual([]);
   });
 
+  it("folds a run of reading lines into one, and hides a finished change until asked", async () => {
+    const answered = { ...permission, verdict: "approved" };
+    const tools = ["Reading the notes", "Searching the book", "Reading part 2"].map((text) => ({ type: "tool", text }));
+    fakeServer({
+      "GET /api/assistant": () => overview(),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c3", title: "t", mode: "chat", busy: false, queue: [],
+        turns: [{ time: 1, text: "look it over", cost: 0, events: [...tools, answered, { type: "text", text: "Done." }] }] }),
+    });
+    render(<AssistantPanel conversation="c3" />);
+    expect(await screen.findByText("Done.")).toBeTruthy();
+    const run = screen.getByText(/3 steps/).closest("details") as HTMLDetailsElement;
+    expect(run.open).toBe(false);                                               // one line, not three
+    expect(screen.getByText(/Change to your notes/)).toBeTruthy();              // what was changed still says so
+    const shown = screen.getByText("Show the change").closest("details") as HTMLDetailsElement;
+    expect(shown.open).toBe(false);                                             // the change itself is a click away
+    await userEvent.click(screen.getByText("Show the change"));
+    expect(shown.open).toBe(true);
+  });
+
+  it("says plainly whether it is working or waiting for the person", async () => {
+    const turn = (events: object[]) => ({ id: "c4", title: "t", mode: "chat", busy: true, queue: [], turns: [{ time: 1, text: "go", cost: 0, events }] });
+    fakeServer({
+      "GET /api/assistant": () => overview(),
+      "GET /api/assistant/conversations/{cid}": () => turn([{ type: "tool", text: "Reading part 2" }]),
+      "GET /api/assistant/conversations/{cid}/stream": () => sse({ type: "start", turn: 0 }),
+    });
+    render(<AssistantPanel conversation="c4" />);
+    expect((await screen.findByRole("status")).textContent).toMatch(/Working · Reading part 2 · 0:0/);
+    cleanup();
+    fakeServer({
+      "GET /api/assistant": () => overview(),
+      "GET /api/assistant/conversations/{cid}": () => turn([{ type: "tool", text: "Reading part 2" }, permission]),
+      "GET /api/assistant/conversations/{cid}/stream": () => sse({ type: "start", turn: 0 }),
+    });
+    render(<AssistantPanel conversation="c4" />);
+    const waiting = await screen.findByText(/Waiting for you/);
+    expect(waiting.textContent).not.toMatch(/Working/);
+  });
+
   it("queues what's sent while it works, and the person can edit or cancel it", async () => {
     let queue = [{ id: "q1", text: "also fix the title", time: 1, editing: false }];
-    const server = fakeServer({
+    fakeServer({
       "GET /api/assistant": () => overview(),
       "GET /api/assistant/conversations/{cid}": () => ({ id: "c2", title: "t", mode: "chat", busy: true, queue,
         turns: [{ time: 1, text: "first", cost: 0, events: [] }] }),
@@ -79,14 +118,14 @@ describe("AssistantPanel", () => {
     await userEvent.type(screen.getByLabelText("Message to Chef"), "and the ending");
     await userEvent.click(screen.getByRole("button", { name: "Queue" }));
     expect(await screen.findByText("and the ending")).toBeTruthy();
-    await userEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
-    expect(server.calls("PATCH /api/assistant/conversations/{cid}/queue/{qid}")[0].body).toEqual({ editing: true }); // holds the queue
-    const box = screen.getByLabelText("Edit queued message");
-    await userEvent.clear(box);
-    await userEvent.type(box, "fix the title too");
-    await userEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(server.calls("PATCH /api/assistant/conversations/{cid}/queue/{qid}")[1].body).toEqual({ text: "fix the title too", editing: false });
-    await userEvent.click(screen.getAllByRole("button", { name: "Cancel" })[1]);
+    await userEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);   // editing takes it back into the message box
+    await waitFor(() => expect((screen.getByLabelText("Message to Chef") as HTMLTextAreaElement).value).toBe("also fix the title"));
+    await waitFor(() => expect(screen.getByLabelText("Waiting to send").textContent).not.toContain("also fix the title"));   // (not waiting any more)
+    expect(screen.queryByLabelText("Edit queued message")).toBeNull();
+    await userEvent.type(screen.getByLabelText("Message to Chef"), " too");
+    await userEvent.click(screen.getByRole("button", { name: "Queue" }));
+    expect(await screen.findByText("also fix the title too")).toBeTruthy();
+    await userEvent.click(screen.getAllByRole("button", { name: "Cancel" })[0]);
     await waitFor(() => expect(screen.queryByText("and the ending")).toBeNull());
   });
 

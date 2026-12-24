@@ -41,7 +41,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import limits
+from . import caller, limits
+from .caller import caller_headers  # noqa: F401  (what an app and its toolkits import)
 
 VERSION = "1.2.1"
 HERE = ("127.0.0.1", "localhost", "::1")  # the names this computer answers to
@@ -119,7 +120,13 @@ class Guard:
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
         why = self.refusal(scope, headers)
         if scope["type"] == "websocket":
-            return await (send({"type": "websocket.close", "code": 1008}) if why else self.app(scope, receive, send))
+            if why:
+                return await send({"type": "websocket.close", "code": 1008})
+            token = caller.set_ticket(headers.get(caller.HEADER.lower(), ""))
+            try:
+                return await self.app(scope, receive, send)
+            finally:
+                caller.reset_ticket(token)
         if why:
             return await JSONResponse({"detail": why}, 403)(scope, receive, send)
         length = headers.get("content-length", "")
@@ -142,7 +149,11 @@ class Guard:
                                                   *[h for h in self.headers if h[0] not in there]]}
             await send(message)
 
-        await self.app(scope, limited, careful)
+        token = caller.set_ticket(headers.get(caller.HEADER.lower(), ""))   # (kept for this request: see caller.py)
+        try:
+            await self.app(scope, limited, careful)
+        finally:
+            caller.reset_ticket(token)
 
 
 def create(name, context=None, web_dist=None, hosts=(), max_body=MAX_BODY, **fastapi_args):

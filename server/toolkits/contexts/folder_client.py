@@ -23,6 +23,14 @@ import tempfile
 import urllib.error
 import urllib.request
 
+try:
+    from ..app_server import caller                  # (the person behind this request: accounts-design.md section 2)
+    caller_headers = caller.caller_headers
+except ImportError:                                  # (this file used on its own)
+    def caller_headers():
+        return {}
+
+
 SCRATCH_MB = 2048     # the most one `local()` may bring into this program's scratch space at once
 CHUNK = 24 * 1024      # a read or write piece (the control frame is 64 KiB, and base64 grows what it carries by a third)
 
@@ -37,7 +45,7 @@ def granted():
 
 
 def _post(base, op, body, timeout=60):
-    req = urllib.request.Request(f"{base.rstrip('/')}/folder/{op}", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    req = urllib.request.Request(f"{base.rstrip('/')}/folder/{op}", json.dumps(body).encode(), {"Content-Type": "application/json", **caller_headers()})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             data = json.loads(r.read())
@@ -263,7 +271,7 @@ class Folder:
         """(status, headers, chunks) of this file as the host sends it, honouring a `Range: bytes=a-b`: for a page that plays a film."""
         url = f"{(base if base is not None else os.environ.get('BUGALUG_AI_URL', '')).rstrip('/')}/media/folder/fetch"
         req = urllib.request.Request(url, json.dumps({"folder": self.folder, "path": self.path}).encode(),
-                                     {"Content-Type": "application/json", **({"Range": byte_range} if byte_range else {})})
+                                     {"Content-Type": "application/json", **caller_headers(), **({"Range": byte_range} if byte_range else {})})
         try:
             r = urllib.request.urlopen(req, timeout=60)
         except urllib.error.HTTPError as e:
@@ -296,7 +304,7 @@ class Folder:
             target = os.path.join(tmp, self.name or "file")
             try:
                 req = urllib.request.Request(f"{(base if base is not None else os.environ.get('BUGALUG_AI_URL', '')).rstrip('/')}/media/folder/fetch",
-                                             json.dumps({"folder": self.folder, "path": self.path}).encode(), {"Content-Type": "application/json"})
+                                             json.dumps({"folder": self.folder, "path": self.path}).encode(), {"Content-Type": "application/json", **caller_headers()})
                 with urllib.request.urlopen(req, timeout=60) as r, open(target, "wb") as out:
                     if int(r.headers.get("Content-Length") or 0) > limit:
                         raise FolderError(f"{self} is bigger than the {limit // 1048576} MB this program may bring in at once.")

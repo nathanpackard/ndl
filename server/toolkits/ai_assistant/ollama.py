@@ -37,7 +37,7 @@ def server():
 
 def call(path, body=None, timeout=5):
     request = urllib.request.Request(server() + path, None if body is None else json.dumps(body).encode(),
-                                     {"Content-Type": "application/json"})
+                                     {"Content-Type": "application/json", **agent.gateway_headers(server())})
     with urllib.request.urlopen(request, timeout=timeout) as r:
         return json.load(r)
 
@@ -143,18 +143,17 @@ class Ollama:
         if self.on_text:
             stop = threading.Event()
             try:
-                data = await running.run_in_executor(None, self._stream, url, body, running, stop)
+                data = await asyncio.to_thread(self._stream, url, body, running, stop)
             finally:
                 stop.set()  # also when the turn is stopped: closing the connection stops the model
         else:
-            data = await running.run_in_executor(
-                None, lambda: agent._post(url, body, {}, timeout=3600))  # a slow computer takes a long time
+            data = await asyncio.to_thread(agent._post, url, body, {}, timeout=3600)  # a slow computer takes a long time
         return self.reply(data)
 
     def _stream(self, url, body, running, stop):
         """The same answer, piece by piece: each piece of text goes to on_text, the whole comes back."""
         request = urllib.request.Request(url, json.dumps({**body, "stream": True}).encode(),
-                                         {"Content-Type": "application/json"})
+                                         {"Content-Type": "application/json", **agent.gateway_headers(url)})
         words, calls, last = [], [], {}
         try:
             with urllib.request.urlopen(request, timeout=3600) as answer:

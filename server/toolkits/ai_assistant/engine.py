@@ -1565,4 +1565,4 @@ def describe_tool(name, inp, place=None):
         return f"Searching the web for “{inp.get('query', '')}”"
     if name == "WebFetch":
         return "Reading a web page"
-    return "Working"
+    return f"Using {name}"

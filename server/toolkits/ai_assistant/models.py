@@ -62,7 +62,7 @@ def gateway_providers():
     base = loop.gateway()
     if _gateway_providers["from"] != base or time.time() - _gateway_providers["at"] > 10:
         try:
-            with urllib.request.urlopen(base + "/providers", timeout=3) as r:
+            with urllib.request.urlopen(urllib.request.Request(base + "/providers", headers=loop.gateway_headers(base)), timeout=3) as r:
                 names = tuple(json.loads(r.read()).get("providers", ()))
         except Exception:  # the gateway isn't there: no providers, and a turn will say why
             names = ()

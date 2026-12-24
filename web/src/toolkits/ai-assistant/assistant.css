@@ -10,7 +10,7 @@
 .ai-banner { margin: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--ai-line); background: var(--ai-card); }
 .ai-limited, .ai-auth { border-color: #b3261e; }
 .ai-warning { border-color: #c77700; }
-.ai-transcript { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-right: 4px; overflow-wrap: anywhere; min-width: 0; }
+.ai-transcript { flex: 1 1 auto; min-height: 40%; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding-right: 4px; overflow-wrap: anywhere; min-width: 0; }
 .ai-turn { display: flex; flex-direction: column; gap: 6px; }
 .ai-you { align-self: flex-end; max-width: 85%; white-space: pre-wrap; background: var(--ai-card); border: 1px solid var(--ai-line); border-radius: 12px 12px 2px 12px; padding: 6px 10px; }
 .ai-text > * { margin: 0 0 8px; }
@@ -26,20 +26,24 @@
 .ai-text th, .ai-text td { border: 1px solid currentColor; border-color: color-mix(in srgb, currentColor 25%, transparent); padding: 3px 8px; text-align: left; }
 .ai-tool { color: var(--ai-muted); font-size: 0.85em; }
 .ai-sub { padding-left: 14px; }
+.ai-run > summary { cursor: pointer; list-style: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ai-run > summary::-webkit-details-marker { display: none; }
+.ai-run[open] > summary { white-space: normal; }
+.ai-was > summary { cursor: pointer; }
 .ai-refused { color: #a14a00; font-size: 0.9em; }
 .ai-error { color: #b3261e; }
 .ai-working { font-style: italic; }
 .ai-card { border: 1px solid var(--ai-line); border-radius: 10px; padding: 8px 10px; background: var(--ai-card); display: flex; flex-direction: column; gap: 6px; }
 .ai-waiting { border-color: var(--ai-accent); box-shadow: 0 0 0 1px var(--ai-accent); }
-.ai-diff { white-space: pre-wrap; font-size: 0.95em; max-height: 280px; overflow-y: auto; }
+.ai-diff { white-space: pre-wrap; font-size: 0.95em; max-height: 200px; overflow-y: auto; }
 .ai-diff del { background: rgba(179, 38, 30, 0.14); color: #b3261e; }
 .ai-diff ins { background: rgba(46, 125, 50, 0.14); color: #2e7d32; text-decoration: none; }
 .ai-code { align-self: stretch; flex-basis: 100%; width: 100%; box-sizing: border-box; max-height: 320px; overflow: auto; margin: 4px 0; padding: 8px; font-size: 0.85em; border: 1px solid var(--ai-line); border-radius: 6px; }
 .ai-diff .gap { color: var(--ai-muted); }
-.ai-queue { border: 1px dashed var(--ai-line); border-radius: 8px; padding: 6px 10px; font-size: 0.92em; }
-.ai-queue ol { margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.ai-queue { flex: 0 0 auto; border: 1px dashed var(--ai-line); border-radius: 8px; padding: 4px 8px; font-size: 0.9em; }
+.ai-queue ol { max-height: 5.5em; overflow-y: auto; margin: 4px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .ai-q { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: space-between; }
-.ai-q-text { white-space: pre-wrap; }
+.ai-q-text { white-space: pre-wrap; flex: 1 1 12em; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ai-composer { display: flex; gap: 6px; align-items: flex-end; flex-wrap: wrap; }
 .ai-composer textarea { flex: 1 1 0; min-width: 0; }
 .ai-panel textarea, .ai-panel input { font: inherit; color: inherit; background: transparent; border: 1px solid var(--ai-line); border-radius: 6px; padding: 6px 8px; }
@@ -181,3 +185,10 @@
 .ai-account progress { width: 100%; }
 .ai-account input[type=password] { flex: 1; min-width: 10em; }
 .ai-fold > summary { cursor: pointer; font-weight: 600; margin: 6px 0; }
+.ai-status { margin: 6px 0; font-size: 0.9em; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ai-status-work { color: var(--ai-accent); }
+.ai-status-ask { color: #a14a00; font-weight: 600; }
+.ai-status em { color: #a14a00; }
+.ai-spin { width: 0.9em; height: 0.9em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: ai-spin 0.9s linear infinite; }
+@keyframes ai-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ai-spin { animation: none; } }

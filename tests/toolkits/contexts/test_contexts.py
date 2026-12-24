@@ -439,6 +439,23 @@ class AskingTheHost(unittest.TestCase):
         with mock.patch.dict(os.environ, {"BUGALUG_SANDBOX": "", "BUGALUG_AI_URL": "http://x/t/1"}):
             self.assertFalse(in_vm())
 
+    def test_a_book_is_renamed_copied_or_trashed_by_the_host(self):
+        from server.toolkits.contexts import host_client
+        base = self.serve({"path": "/h/a", "title": "New name"})
+        with mock.patch.dict(os.environ, {"BUGALUG_AI_URL": base}):
+            self.assertEqual(host_client.host_manage("rename", "/h/a", "New name"), {"path": "/h/a", "title": "New name"})
+            with self.assertRaisesRegex(ValueError, "isn't something"):
+                host_client.host_manage("format", "/h/a")
+        self.assertEqual(self.seen, [("/t/TOKEN/contexts/rename", {"path": "/h/a", "title": "New name"})])
+        with mock.patch.dict(os.environ, {"BUGALUG_AI_URL": self.serve({})}):
+            self.assertEqual(host_client.host_manage("trash", "/h/a"), {})
+
+    def test_the_list_comes_from_the_host(self):
+        from server.toolkits.contexts.host_client import host_list
+        base = self.serve({"items": [{"path": "/h/a", "title": "A", "current": True}, {"path": "/h/b", "title": None}]})
+        self.assertEqual(host_list(base), [{"path": "/h/a", "title": "A", "current": True}, {"path": "/h/b", "title": "", "current": False}])
+        self.assertEqual(self.seen, [("/t/TOKEN/contexts/list", {})])
+
     def test_what_the_host_refuses_or_cant_do_is_said_plainly(self):
         from server.toolkits.contexts.host_client import host_version
         with self.assertRaisesRegex(ValueError, "needs a name"):
