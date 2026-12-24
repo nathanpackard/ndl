@@ -72,6 +72,12 @@ class AssistantLimits(unittest.TestCase):
         folder = Path(tempfile.mkdtemp())
         self.assertEqual(make_assistant(folder).settings.file(), folder / ".assistant" / "settings.json")
 
+    def test_the_page_reaches_media_only_through_the_typed_client(self):
+        root = Path(__file__).resolve().parent.parent / "web" / "src"
+        for page in root.glob("*.ts*"):
+            if ".test." not in page.name:
+                self.assertNotRegex(page.read_text(), r"fetch\(\s*[`\"']/api/media", page.name)
+
     def test_no_web_access(self):
         allowed = make_assistant(None).policy.allowed_tools
         self.assertNotIn("WebSearch", allowed)

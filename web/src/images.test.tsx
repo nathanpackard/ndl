@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { components } from "./api/schema";
 import { SecondImageDialog, SeveralDialog } from "./Dialogs";
 import { editProblem, kindOf, modelsFor, otherImages, sizeOf, type ImageEntry } from "./images";
-import { cancel, finished, lookAt, nameFromWords, startMaking, takeResult } from "./making";
+import { cancel, finished, lookAt, nameFromWords, readOverview, startMaking, takeResult } from "./making";
 import { MediaDialog } from "./MediaDialog";
 import { ImagesPane } from "./Panes";
 
@@ -133,8 +133,15 @@ describe("the dialog for making an image from words", () => {
 
 describe("the job", () => {
   const calls: { url: string; init?: RequestInit }[] = [];
+  // fetch is called with a plain URL by the page and with a Request by the typed client: both are noted the same way
   const pretend = (answers: Record<string, () => Response>) =>
-    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    vi.stubGlobal("fetch", async (input: string | Request, init?: RequestInit) => {
+      let url = input as string;
+      if (typeof input !== "string") {
+        const u = new URL(input.url);
+        url = u.pathname + u.search;
+        init = { method: input.method, headers: Object.fromEntries(input.headers.entries()), body: input.body ? await input.clone().text() : undefined };
+      }
       calls.push({ url, init });
       const key = Object.keys(answers).find((k) => url.startsWith(k));
       return key ? answers[key]() : new Response("{}", { status: 404 });
@@ -161,8 +168,15 @@ describe("the job", () => {
     });
     await startMaking({ kind: "image-edit", model: "pics", prompt: "stormy sky" });
     expect(calls.map((c) => c.url)).toEqual(["/api/volume/export?format=png", "/api/media/files", "/api/media/jobs"]);
-    expect((calls[1].init?.headers as Record<string, string>)["Content-Type"]).toBe("image/png");
+    expect((calls[1].init?.headers as Record<string, string>)["content-type"]).toBe("image/png");
     expect(JSON.parse(String(calls[2].init?.body)).inputs).toEqual(["f1"]);
+  });
+
+  it("reads what the host has, or says there is no media service", async () => {
+    pretend({ "/api/media": json({ models: [], can: ["upload"] }) });
+    expect(await readOverview()).toEqual({ models: [], can: ["upload"] });
+    pretend({ "/api/media": json({ detail: "There is no media service here." }, 503) });
+    expect(await readOverview()).toBe("off");
   });
 
   it("passes on what the server said when it refuses", async () => {

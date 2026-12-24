@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "./api/schema";
 import { HelpDialog, OperationDialog, PropertiesDialog, RawDialog, ScriptDialog, SecondImageDialog, SeveralDialog, WindowDialog } from "./Dialogs";
 import { otherImages, working, type ImageEntry } from "./images";
-import { cancel as cancelJob, finished, lookAt, startMaking, takeResult } from "./making";
+import { cancel as cancelJob, finished, lookAt, readOverview, startMaking, takeResult } from "./making";
 import { editPictureAction, makePictureAction } from "./mediaActions";
 import { MediaDialog, type MediaOverview, type Wish } from "./MediaDialog";
 import { MenuBar, type Item, type MenuSpec } from "./Menu";
@@ -323,7 +323,7 @@ export function App() {
   const openMedia = (kind: "image" | "image-edit") => {
     setOverview(null);
     setDialog({ kind: "media", media: kind });
-    fetch("/api/media").then((r) => (r.ok ? r.json() : "off")).then(setOverview).catch(() => setOverview("off")); // what the host has, read each time
+    readOverview().then(setOverview); // what the host has, read each time
   };
   const startMakingImage = async (wish: Wish) => {
     setError("");
