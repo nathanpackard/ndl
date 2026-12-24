@@ -1,7 +1,7 @@
 """Every ndl function, as something the page can run: its settings, and the Python that does it.
 
 The Python runs in the sandbox like any other (server/sandbox.py), and is shown to the person, so the page
-also teaches the library. `volume` is what's on screen; `reference` is the second image, for those that compare."""
+also teaches the library. `volume` is the current image; `reference` is the second image the person chose from the open ones, for those that compare."""
 
 import json
 from dataclasses import dataclass, field

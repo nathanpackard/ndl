@@ -18,18 +18,37 @@ export interface components {
       output: string;
       /** whether the last axis is red, green and blue */
       color: boolean;
-      /** the second image's shape, if one is kept */
-      reference: number[] | null;
+      /** which open image this is */
+      id: string;
+      name: string;
+      /** changes whenever the image's pixels do */
+      revision: number;
+      /** whether it is the image the menus act on */
+      current: boolean;
       /** whether there's an earlier volume to go back to */
       undo: boolean;
     };
+    ImageEntry: {
+      id: string;
+      name: string;
+      shape: number[];
+      dtype: string;
+      bytes: number;
+      color: boolean;
+      current: boolean;
+      revision: number;
+      undo: boolean;
+    };
+    Images: { current: string; images: components["schemas"]["ImageEntry"][] };
+    NewName: { name: string };
     Step:
       | { op: "sphere"; size?: number; noise?: number }
       | { op: "gaussian_blur"; sigma?: number }
       | { op: "median_filter"; radius?: number }
       | { op: "threshold"; value?: number }
-      | { op: "python"; title?: string; code: string }
-      | { op: "run"; name: string; values?: Record<string, string> };
+      /** `second` is the id of another open image: the one a comparing function (or a script's `reference`) uses */
+      | { op: "python"; title?: string; code: string; second?: string | null }
+      | { op: "run"; name: string; values?: Record<string, string>; second?: string | null };
     Options: {
       groups: { title: string; example: string; functions: string[] }[];
       viewer: string[];
@@ -49,6 +68,7 @@ export interface components {
 
 type Json<T> = { responses: { 200: { content: { "application/json": T } } } };
 type Info = Json<components["schemas"]["VolumeInfo"]>;
+type ById = { parameters: { path: { id: string } } };
 
 export interface paths {
   "/api/volume": { get: Info };
@@ -57,5 +77,12 @@ export interface paths {
   "/api/volume/operations": { get: Json<components["schemas"]["OperationGroup"][]> };
   "/api/volume/step": { post: Info & { requestBody: { content: { "application/json": components["schemas"]["Step"] } } } };
   "/api/volume/undo": { post: Info };
-  "/api/volume/reference": { post: Info };
+  "/api/images": { get: Json<components["schemas"]["Images"]> };
+  "/api/images/{id}": { get: Info & ById };
+  "/api/images/{id}/data": { get: { responses: { 200: { content: { "application/octet-stream": unknown } } } } & ById };
+  "/api/images/{id}/current": { post: Json<components["schemas"]["Images"]> & ById };
+  "/api/images/{id}/rename": { post: Json<components["schemas"]["Images"]> & ById & { requestBody: { content: { "application/json": components["schemas"]["NewName"] } } } };
+  "/api/images/{id}/duplicate": { post: Json<components["schemas"]["Images"]> & ById };
+  "/api/images/{id}/close": { post: Json<components["schemas"]["Images"]> & ById };
+  "/api/images/{id}/undo": { post: Json<components["schemas"]["Images"]> & ById };
 }

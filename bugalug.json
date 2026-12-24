@@ -97,6 +97,24 @@
           "git"
         ]
       }
+    },
+    "media-studio": {
+      "version": "1.6.0",
+      "scope": "builtin",
+      "hash": "b2a9da17f67ffdde",
+      "answers": {
+        "kinds": [
+          "pictures",
+          "changes to a picture"
+        ],
+        "voices": false,
+        "user_can": [
+          "bring in their own pictures and sound",
+          "stop a job",
+          "delete what has been made"
+        ]
+      },
+      "python": []
     }
   },
   "capabilities": {

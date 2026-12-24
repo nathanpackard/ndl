@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
-    "test": "vitest run src/turn.test.ts"
+    "test": "vitest run src/turn.test.ts src/images.test.tsx"
   },
   "dependencies": {
     "openapi-fetch": "0.14.1",

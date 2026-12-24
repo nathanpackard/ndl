@@ -60,6 +60,9 @@ class Portal(unittest.TestCase):
     def load(self, name, body, **query):
         reply = self.client.post("/api/volume/load", params={"name": name, **query}, content=body)
         self.assertEqual(reply.status_code, 200, f"{name}: {reply.text}")
+        for image in self.client.get("/api/images").json()["images"]:  # one image at a time here, as these tests were written
+            if not image["current"]:
+                self.client.post(f"/api/images/{image['id']}/close")
         return reply.json()
 
     def export(self, kind):
@@ -84,10 +87,12 @@ class Portal(unittest.TestCase):
             with self.subTest(name):
                 color = "result = np.full((30, 40, 3), 90, np.uint8)"
                 self.python(flow if name.startswith("flow_") else color if name == "reduce_channels" else square)
-                self.client.post("/api/volume/reference")
+                first = self.client.get("/api/images").json()["current"]
+                second = self.client.post(f"/api/images/{first}/duplicate").json()["current"]  # a copy to compare with, and now current
                 if name in ("back_project", "max_density_bound"):
                     self.run_step(op="run", name="forward_project", values={"views": "20"})
-                self.run_step(op="run", name=name)
+                self.run_step(op="run", name=name, second=first)
+                self.client.post(f"/api/images/{first}/close")
 
     def test_a_scan_is_rebuilt_from_its_sinogram(self):
         self.python("z, y, x = np.mgrid[:4, :64, :64]\nresult = ((x - 40) ** 2 + (y - 30) ** 2 < 100) * np.float32(1)")

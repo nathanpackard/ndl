@@ -1,5 +1,6 @@
 // The view windows: each shows the volume you're editing in its own way, and any number can be open at once.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import type { ImageEntry } from "./images";
 import { dragged, type Lock, orthogonalAngles, rotation, startAngles } from "./turn";
 import { format, LUTS, lut as lutBytes, slicePixels, valueAt, type Volume } from "./volume";
 
@@ -27,6 +28,8 @@ export interface ViewState {
   angles: [number, number, number];
   /** projection: which way dragging may turn it (free when absent) */
   lock?: Lock;
+  /** which open image this window shows (the current image when absent) */
+  image?: string;
   /** false once the person has folded away this view's settings, or its position sliders */
   settings?: boolean;
   positions?: boolean;
@@ -627,7 +630,7 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
 
 const BODIES = { slice: SliceView, projection: ProjectionView, plot: PlotView, histogram: HistogramView };
 
-export function ViewWindow({ shared, view, patch, close, active, focus, maximize }: { shared: Shared; view: ViewState; patch: (c: Partial<ViewState>) => void; close: () => void; active: boolean; focus: () => void; maximize: () => void }) {
+export function ViewWindow({ shared, view, patch, close, active, focus, maximize, images, current }: { shared: Shared; view: ViewState; patch: (c: Partial<ViewState>) => void; close: () => void; active: boolean; focus: () => void; maximize: () => void; images: ImageEntry[]; current: string }) {
   const { vol, color } = shared;
   const [own, setOwn] = useState(shared.cursor);
   const cursor = view.linked ? shared.cursor : own;
@@ -666,6 +669,12 @@ export function ViewWindow({ shared, view, patch, close, active, focus, maximize
         <select aria-label="View type" value={view.kind} onChange={(e) => patch({ kind: e.target.value as Kind })}>
           {(Object.keys(KINDS) as Kind[]).filter((k) => k !== "projection" || vol.dim - (color ? 1 : 0) >= 3).map((k) => <option key={k} value={k}>{KINDS[k]}</option>)}
         </select>
+        {images.length > 1 && (
+          <select aria-label="Image shown" title="Which open image this view shows" value={view.image ?? ""} onChange={(e) => patch({ image: e.target.value || undefined })}>
+            <option value="">current ({images.find((i) => i.id === current)?.name})</option>
+            {images.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+          </select>
+        )}
         <button className={`fold${view.settings === false ? "" : " on"}`} title="Show or hide this view's settings" aria-label="Show or hide this view's settings" aria-pressed={view.settings !== false} onClick={() => patch({ settings: view.settings === false })}>⚙</button>
         <button className="x" title="Show this view alone" aria-label="Show this view alone" onClick={maximize} style={{ marginLeft: "auto", marginRight: 4 }}>⤢</button>
         <button className="x" style={{ marginLeft: 0 }} title="Close this view" aria-label="Close this view" onClick={close}>×</button>

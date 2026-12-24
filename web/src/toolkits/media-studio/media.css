@@ -1,0 +1,22 @@
+/* media-studio toolkit. Uses the app's colors when it defines them (--fg, --muted, --accent, --line, --card). */
+.ms-panel { --ms-fg: var(--fg, var(--ink, #22201c)); --ms-muted: var(--muted, #6d675d); --ms-line: var(--line, #ddd6c8);
+  --ms-accent: var(--accent, #8a5a2b); --ms-card: var(--card, var(--surface, rgba(127, 127, 127, 0.06)));
+  color: var(--ms-fg); font: 15px/1.5 system-ui, sans-serif; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ms-card { border: 1px solid var(--ms-line); border-radius: 10px; padding: 10px 12px; background: var(--ms-card); display: flex; flex-direction: column; gap: 8px; }
+.ms-card h4 { margin: 0; }
+.ms-row { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.ms-muted { color: var(--ms-muted); font-size: 0.92em; }
+.ms-error { color: #b3261e; }
+.ms-settings { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.ms-settings input[type="number"] { width: 7em; }
+.ms-settings fieldset { border: 1px solid var(--ms-line); border-radius: 6px; display: flex; gap: 4px; }
+.ms-inputs { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.ms-picked { display: flex; gap: 8px; margin: 0; padding-left: 18px; }
+.ms-button { border: 1px solid var(--ms-line); border-radius: 6px; padding: 2px 8px; cursor: pointer; }
+.ms-list, .ms-gallery { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ms-gallery { flex-direction: row; flex-wrap: wrap; }
+.ms-gallery li { width: min(100%, 260px); display: flex; flex-direction: column; gap: 4px; }
+.ms-preview { width: 100%; max-height: 220px; object-fit: contain; border-radius: 6px; background: rgba(127, 127, 127, 0.12); }
+.ms-state { font-size: 0.85em; border: 1px solid var(--ms-line); border-radius: 999px; padding: 0 8px; }
+.ms-done { border-color: #2e7d32; } .ms-failed { border-color: #b3261e; } .ms-running { border-color: var(--ms-accent); }
+textarea { width: 100%; box-sizing: border-box; font: inherit; }

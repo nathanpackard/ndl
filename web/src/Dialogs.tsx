@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import type { components } from "./api/schema";
 import { Dialog } from "./Menu";
+import { kindOf, otherImages, type ImageEntry } from "./images";
 import { format, type Volume } from "./volume";
 
 type Info = components["schemas"]["VolumeInfo"];
@@ -10,10 +11,9 @@ type Options = components["schemas"]["Options"];
 export const RAW_TYPES = ["uint8", "int8", "uint16", "int16", "uint32", "int32", "float32", "float64"];
 
 /** What a function asks, as ImageJ's dialogs do: its settings, then OK. Used in a dialog and in the Process panel. */
-export function OperationForm({ op, info, run, done, cancel }: { op: Operation; info: Info; run: (values: Record<string, string>) => Promise<void>; done: () => void; cancel?: () => void }) {
+export function OperationForm({ op, run, done, cancel, second }: { op: Operation; run: (values: Record<string, string>) => Promise<void>; done: () => void; cancel?: () => void; second?: string }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [problem, setProblem] = useState("");
-  const missing = op.reference && !info.reference;
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setProblem("");
@@ -41,20 +41,60 @@ export function OperationForm({ op, info, run, done, cancel }: { op: Operation; 
       {!op.settings.length && <p className="muted">No settings.</p>}
       <p className="muted"><code>{op.doc}</code></p>
       {op.note && <p className="muted">{op.note}</p>}
-      {missing && <p className="error">This compares two images. Keep one as the second image (Edit menu, or the Files panel), then open the other.</p>}
+      {op.reference && second && <p className="muted">Compared with the second image: {second}.</p>}
       {problem && <p className="error" role="alert">{problem}</p>}
       <div className="buttons">
         {cancel && <button type="button" className="btn" onClick={cancel}>Cancel</button>}
-        <button className="btn accent" disabled={missing}>{cancel ? "OK" : "Run"}</button>
+        <button className="btn accent">{cancel ? "OK" : "Run"}</button>
       </div>
     </form>
   );
 }
 
-export function OperationDialog({ op, info, run, close }: { op: Operation; info: Info; run: (values: Record<string, string>) => Promise<void>; close: () => void }) {
+export function OperationDialog({ op, run, close, second }: { op: Operation; run: (values: Record<string, string>) => Promise<void>; close: () => void; second?: string }) {
   return (
     <Dialog title={op.name} onClose={close}>
-      <OperationForm op={op} info={info} run={run} done={close} cancel={close} />
+      <OperationForm op={op} run={run} done={close} cancel={close} second={second} />
+    </Dialog>
+  );
+}
+
+/** "Which image is the second one?" for a function that compares two: the open images but the one it works on. */
+export function SecondImageDialog({ op, images, current, go, close }: { op: string; images: ImageEntry[]; current: string; go: (id: string) => void; close: () => void }) {
+  const others = otherImages(images, current);
+  const [id, setId] = useState(others[0]?.id ?? "");
+  const mine = images.find((i) => i.id === current);
+  return (
+    <Dialog title={op} onClose={close}>
+      <form className="form" onSubmit={(e) => { e.preventDefault(); if (id) go(id); }}>
+        <p>This compares “{mine?.name}” with another image. <strong>Which image is the second one?</strong></p>
+        {others.length ? (
+          <label>
+            <span>second image</span>
+            <select autoFocus value={id} onChange={(e) => setId(e.target.value)}>
+              {others.map((i) => <option key={i.id} value={i.id}>{i.name} ({kindOf(i)})</option>)}
+            </select>
+          </label>
+        ) : (
+          <p className="error" role="alert">Only one image is open. Open or make a second image (File menu), then run this again.</p>
+        )}
+        <div className="buttons"><button type="button" className="btn" onClick={close}>Cancel</button><button className="btn accent" disabled={!id}>OK</button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+/** Several files chosen at once: slices of one scan, or separate images. */
+export function SeveralDialog({ names, go, close }: { names: string[]; go: (stack: boolean) => void; close: () => void }) {
+  const [stack, setStack] = useState(true);
+  return (
+    <Dialog title={`Open ${names.length} files`} onClose={close}>
+      <form className="form" onSubmit={(e) => { e.preventDefault(); go(stack); }}>
+        <p className="muted">{names.slice(0, 6).join(", ")}{names.length > 6 ? `, and ${names.length - 6} more` : ""}</p>
+        <label className="choice"><input type="radio" name="how" checked={stack} onChange={() => setStack(true)} /> One stack: the files are slices of one scan, in the order of their names</label>
+        <label className="choice"><input type="radio" name="how" checked={!stack} onChange={() => setStack(false)} /> Separate images: each file is its own image in the list</label>
+        <div className="buttons"><button type="button" className="btn" onClick={close}>Cancel</button><button className="btn accent">Open</button></div>
+      </form>
     </Dialog>
   );
 }
@@ -100,6 +140,7 @@ export function WindowDialog({ vol, window: [lo, hi], set, auto, close }: { vol:
 
 export function PropertiesDialog({ info, vol, color, close }: { info: Info; vol: Volume; color: boolean; close: () => void }) {
   const rows: [string, string][] = [
+    ["Name", info.name],
     ["Type", info.dtype],
     ["Dimensions", `${vol.dim}D${color ? ", color" : ""}`],
     ["NumPy shape", info.shape.join(" × ")],
@@ -108,7 +149,6 @@ export function PropertiesDialog({ info, vol, color, close }: { info: Info; vol:
     ["Minimum", format(info.min)],
     ["Maximum", format(info.max)],
     ["Mean", format(info.mean)],
-    ["Second image", info.reference ? info.reference.join(" × ") : "none"],
   ];
   return (
     <Dialog title="Properties" onClose={close}>
@@ -120,7 +160,7 @@ export function PropertiesDialog({ info, vol, color, close }: { info: Info; vol:
 }
 
 /** A Python program: written here, or drafted by the assistant for the person to read, change and run. */
-export function ScriptDialog({ code, setCode, run, close, busy, python }: { code: string; setCode: (c: string) => void; run: () => Promise<void>; close: () => void; busy: boolean; python: boolean }) {
+export function ScriptDialog({ code, setCode, run, close, busy, python, others, second, setSecond }: { code: string; setCode: (c: string) => void; run: () => Promise<void>; close: () => void; busy: boolean; python: boolean; others: ImageEntry[]; second: string; setSecond: (id: string) => void }) {
   const [problem, setProblem] = useState("");
   const open = async (file: File | undefined) => file && setCode(await file.text());
   const save = () => {
@@ -134,9 +174,14 @@ export function ScriptDialog({ code, setCode, run, close, busy, python }: { code
     <Dialog title="Python script" onClose={close} wide>
       <div className="form">
         <p className="muted">
-          <code>volume</code> is the image, <code>reference</code> the second image, <code>ndl</code> the library and <code>np</code> NumPy. Assign the new image to <code>result</code>; <code>print</code> shows in the log.
+          <code>volume</code> is the image, <code>reference</code> the second image (chosen below), <code>ndl</code> the library and <code>np</code> NumPy. Assign the new image to <code>result</code>; <code>print</code> shows in the log.
           It runs in a sandbox with no files or network.
         </p>
+        {others.length > 0 && (
+          <label><span>second image (<code>reference</code>)</span>
+            <select value={second} onChange={(e) => setSecond(e.target.value)}><option value="">none</option>{others.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select>
+          </label>
+        )}
         <textarea className="code" aria-label="Python" spellCheck={false} rows={16} value={code} onChange={(e) => setCode(e.target.value)} />
         {problem && <p className="error" role="alert">{problem}</p>}
         <div className="buttons">
@@ -155,7 +200,7 @@ export function HelpDialog({ options, close }: { options: Options | null; close:
   return (
     <Dialog title="What can I do here?" onClose={close} wide>
       <div className="help">
-        <p>Open an image, volume, video or scan with File ▸ Open (or drop it on the window). Everything in ndl is under the Process and Analyze menus; the assistant at the right can use all of it for you, and drafts Python for you to check and run.</p>
+        <p>Open an image, volume, video or scan with File ▸ Open (or drop it on the window): each opens as a new image in the Images panel, where you can switch between them, rename, duplicate and close them, and each view can show whichever one you choose. Everything in ndl is under the Process and Analyze menus; the assistant at the right can use all of it for you, and drafts Python for you to check and run.</p>
         {options?.groups.map((g) => (
           <section key={g.title}>
             <h4>{g.title}</h4>
@@ -163,6 +208,8 @@ export function HelpDialog({ options, close }: { options: Options | null; close:
             <p>{g.functions.map((f) => f.split("(")[0]).join(", ")}</p>
           </section>
         ))}
+        <h4>Images from words</h4>
+        <p>File ▸ New ▸ Make an image from words… and Edit ▸ Edit this image with words… use the image models on this computer (if it has any). The result opens as a new image; editing needs an 8-bit gray or color picture, and leaves the original as it is.</p>
         <h4>The views</h4>
         <ul>
           <li>Window ▸ Layout chooses how many views are open and where they go. Each view's menu picks what it shows: an image through any two axes, a plot along an axis, the histogram, or ndl's full matrix with a 3D rendering.</li>

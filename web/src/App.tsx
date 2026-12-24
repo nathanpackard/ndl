@@ -3,10 +3,14 @@ import { api } from "@toolkits/app-server";
 import { AppShell } from "@toolkits/app-shell";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "./api/schema";
-import { HelpDialog, OperationDialog, PropertiesDialog, RawDialog, ScriptDialog, WindowDialog } from "./Dialogs";
+import { HelpDialog, OperationDialog, PropertiesDialog, RawDialog, ScriptDialog, SecondImageDialog, SeveralDialog, WindowDialog } from "./Dialogs";
+import { otherImages, working, type ImageEntry } from "./images";
+import { cancel as cancelJob, finished, lookAt, startMaking, takeResult } from "./making";
+import { MediaDialog, type MediaOverview, type Wish } from "./MediaDialog";
 import { MenuBar, type Item, type MenuSpec } from "./Menu";
-import { FilesPane, LogPane, ProcessPane } from "./Panes";
+import { ImagesPane, LogPane, ProcessPane } from "./Panes";
 import { operations, type Step } from "./operations";
+import type { Job } from "./toolkits/media-studio";
 import { startingViews, ViewWindow, type Shared, type Tool, type ViewState } from "./Views";
 import { autoWindow, LUTS, parseVolume, type Volume } from "./volume";
 
@@ -41,22 +45,50 @@ function remembered(): Saved | null {
   try {
     const saved = JSON.parse(localStorage.getItem("ndl.layout") ?? "null") as Saved | null;
     // an earlier version's views (no projection, other kinds) are started afresh
-    return saved && saved.views?.length === 6 && saved.views.every((v) => ["slice", "projection", "plot", "histogram"].includes(v.kind) && v.angles) ? saved : null;
+    return saved && saved.views?.length === 6 && saved.views.every((v) => ["slice", "projection", "plot", "histogram"].includes(v.kind) && v.angles) ? { ...saved, views: saved.views.map((v) => ({ ...v, image: undefined })) } : null;
   } catch {
     return null;
   }
 }
 
 type Pending =
-  | { kind: "operation"; op: Operation; run: (values: Record<string, string>) => Promise<void> }
-  | { kind: "raw"; files: File[] }
+  | { kind: "operation"; op: Operation; run: (values: Record<string, string>) => Promise<void>; second?: string }
+  | { kind: "second"; op: Operation }
+  | { kind: "several"; files: File[] }
+  | { kind: "raw"; files: File[]; stack: boolean }
+  | { kind: "media"; media: "image" | "image-edit" }
   | { kind: "window" | "properties" | "help" | "script" };
 
+/** An image the page has fetched: the pixels, and how it is being looked at. */
+interface Loaded {
+  vol: Volume;
+  buffer: ArrayBuffer;
+  revision: number;
+  color: boolean;
+  win: [number, number];
+  cursor: number[];
+}
+
+/** A job making an image from words, while it runs. */
+interface Making {
+  job: Job;
+  wish: Wish;
+}
+
+/** Whether a window's axes exist in the image it shows. */
+const fits = (v: ViewState, vol: Volume, color: boolean) => {
+  const flat = vol.dim - (color ? 1 : 0) < 3;
+  return v.h < vol.dim && v.v < vol.dim && v.d < vol.dim && !(flat && v.kind === "projection");
+};
+
 export function App() {
-  const [info, setInfo] = useState<VolumeInfo | null>(null);
-  const [data, setData] = useState<{ vol: Volume; buffer: ArrayBuffer } | null>(null);
-  const [cursor, setCursor] = useState<number[]>([]);
-  const [win, setWin] = useState<[number, number]>([0, 255]);
+  const [info, setInfo] = useState<VolumeInfo | null>(null);                 // the current image
+  const [images, setImages] = useState<ImageEntry[]>([]);                      // every open image
+  const [current, setCurrent] = useState("");
+  const [store, setStore] = useState<Record<string, Loaded>>({});              // the pixels of those a window shows
+  const [scriptSecond, setScriptSecond] = useState("");                        // the script's second image
+  const [overview, setOverview] = useState<MediaOverview | null | "off">(null);
+  const [making, setMaking] = useState<Making | null>(null);
   const [layout, setLayout] = useState(remembered()?.layout ?? "l6");
   const [views, setViews] = useState<ViewState[]>(remembered()?.views ?? startingViews(3));
   const [active, setActive] = useState(1);
@@ -74,26 +106,49 @@ export function App() {
   const [dropping, setDropping] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const cursorNow = useRef<number[]>([]);
-  cursorNow.current = cursor;
+  const data = store[current];                                             // the current image's pixels, once fetched
+  cursorNow.current = data?.cursor ?? [];
+  const focusId = views.slice(0, LAYOUTS[layout][1]).find((v) => v.id === active)?.image ?? current; // brightness and contrast act on the image of the window in focus
+  const focused = store[focusId];
+  const setWinOf = (id: string, w: [number, number]) => setStore((old) => (old[id] ? { ...old, [id]: { ...old[id], win: w } } : old));
+  /** Moving the crosshair in an image moves it in the other open images of the same shape of axes, so linked windows follow. */
+  const setCursorOf = (id: string, c: number[]) =>
+    setStore((old) =>
+      Object.fromEntries(Object.entries(old).map(([k, l]) => [k, k === id ? { ...l, cursor: c } : l.cursor.length === c.length ? { ...l, cursor: c.map((x, i) => Math.min(x, l.vol.extent[i] - 1)) } : l])),
+    );
 
+  /** The list of images and the current one's facts; the pixels of what a window shows follow (below). */
   const show = useCallback(async () => {
-    const about = await api.GET("/api/volume");
-    const bytes = await api.GET("/api/volume/data", { parseAs: "arrayBuffer" });
-    if (!about.data || !bytes.data) return setError("The volume couldn't be loaded.");
-    setInfo(about.data); // first: what can be done mustn't depend on the picture being drawn
+    const [list, about] = await Promise.all([api.GET("/api/images"), api.GET("/api/volume")]);
+    if (!list.data || !about.data) return setError("The images couldn't be loaded.");
+    setInfo(about.data); // first: what can be done mustn't depend on a picture being drawn
+    setImages(list.data.images);
+    setCurrent(list.data.current);
+    const open = new Set(list.data.images.map((i) => i.id));
+    setScriptSecond((id) => (open.has(id) ? id : ""));
+    setViews((old) => old.map((v) => (v.image && !open.has(v.image) ? { ...v, image: undefined } : v)));
+    setStore((old) => Object.fromEntries(Object.entries(old).filter(([id]) => open.has(id))));
+  }, []);
+
+  const asking = useRef(new Set<string>());
+  const mount = useCallback(async (entry: ImageEntry) => {
+    const key = `${entry.id}:${entry.revision}`;
+    if (asking.current.has(key)) return;
+    asking.current.add(key);
     try {
+      const bytes = await api.GET("/api/images/{id}/data", { params: { path: { id: entry.id } }, parseAs: "arrayBuffer" });
+      if (!bytes.data) return setError("An image couldn't be loaded.");
       const buffer = bytes.data as unknown as ArrayBuffer;
       const vol = parseVolume(buffer);
-      setData({ vol, buffer });
-      setCursor((old) => (old.length === vol.dim && old.every((x, k) => x < vol.extent[k]) ? old : vol.extent.map((n) => n >> 1)));
-      setWin(about.data.dtype === "uint8" ? [vol.min, vol.max] : autoWindow(vol));
-      setViews((old) => {
-        const flat = vol.dim - (about.data.color ? 1 : 0) < 3;
-        const fits = old.length === 6 && old.every((v) => v.h < vol.dim && v.v < vol.dim && v.d < vol.dim && !(flat && v.kind === "projection"));
-        return fits ? old : startingViews(vol.dim, about.data.color);
+      setStore((old) => {
+        const before = old[entry.id];
+        const cursor = before && before.cursor.length === vol.dim && before.cursor.every((x, k) => x < vol.extent[k]) ? before.cursor : vol.extent.map((n) => n >> 1);
+        return { ...old, [entry.id]: { vol, buffer, revision: entry.revision, color: entry.color, cursor, win: entry.dtype === "uint8" ? [vol.min, vol.max] : autoWindow(vol) } };
       });
     } catch (e) {
       setError(`The viewer couldn't draw this: ${(e as Error).message}`);
+    } finally {
+      asking.current.delete(key);
     }
   }, []);
 
@@ -111,7 +166,8 @@ export function App() {
     fetch("/api/volume/folder").then((r) => r.json()).then((f) => { setFolder(!!f.available); if (f.available) listFolder(); }).catch(() => setFolder(false));
   }, [listFolder]);
 
-  useEffect(() => localStorage.setItem("ndl.layout", JSON.stringify({ layout, views })), [layout, views]);
+  // (which image a window shows is for this visit: the ids belong to what is open now)
+  useEffect(() => localStorage.setItem("ndl.layout", JSON.stringify({ layout, views: views.map((v) => ({ ...v, image: undefined })) })), [layout, views]);
 
   const run = useCallback(
     async (step: Step) => {
@@ -148,11 +204,11 @@ export function App() {
 
   const post = (path: string) => change(() => fetch(path, { method: "POST" }));
 
-  const upload = async (files: File[], raw?: { shape: string; dtype: string; offset: string }) => {
-    // slices of one scan arrive together: stacked in the order of their names
+  const upload = async (files: File[], stack: boolean, raw?: { shape: string; dtype: string; offset: string }) => {
+    // each file is a new image; or, when the person said they are slices of one scan, they stack in the order of their names
     const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     for (const [i, file] of sorted.entries()) {
-      const query = new URLSearchParams({ name: file.name, append: String(i > 0) });
+      const query = new URLSearchParams({ name: file.name, append: String(stack && i > 0) });
       if (raw && file.name.toLowerCase().endsWith(".raw")) {
         query.set("shape", raw.shape);
         query.set("dtype", raw.dtype);
@@ -164,8 +220,12 @@ export function App() {
 
   const open = (files: File[]) => {
     if (!files.length) return;
-    if (files.some((f) => f.name.toLowerCase().endsWith(".raw"))) setDialog({ kind: "raw", files });
-    else upload(files);
+    if (files.length > 1) setDialog({ kind: "several", files });
+    else startUpload(files, false);
+  };
+  const startUpload = (files: File[], stack: boolean) => {
+    if (files.some((f) => f.name.toLowerCase().endsWith(".raw"))) setDialog({ kind: "raw", files, stack });
+    else upload(files, stack);
   };
 
   /** Export: a copy out through the browser (its Save dialog, or the downloads folder where it has none). ndl keeps no record of it. */
@@ -174,7 +234,7 @@ export function App() {
     const reply = await fetch(`/api/volume/export?format=${format}`);
     if (!reply.ok) return setError(problem(await reply.json().catch(() => null)));
     const blob = await reply.blob();
-    const name = `${(info?.history[0] ?? "volume").replace(/^opened /, "").replace(/\.[^.]*$/, "").replace(/[^\w.-]+/g, "_") || "volume"}.${format}`;
+    const name = `${(info?.name ?? "volume").replace(/\.[^.]*$/, "").replace(/[^\w.-]+/g, "_") || "volume"}.${format}`;
     const picker = (window as unknown as { showSaveFilePicker?: (o: unknown) => Promise<{ createWritable: () => Promise<{ write: (b: Blob) => Promise<void>; close: () => Promise<void> }> }> }).showSaveFilePicker;
     if (picker) {
       try {
@@ -197,7 +257,7 @@ export function App() {
   const saveToFolder = async (format: string) => {
     setError("");
     setSaved("");
-    const name = (info?.history[0] ?? "volume").replace(/^opened /, "").replace(/\.[^.]*$/, "");
+    const name = (info?.name ?? "volume").replace(/\.[^.]*$/, "");
     const reply = await fetch(`/api/volume/save?format=${format}&name=${encodeURIComponent(name)}`, { method: "POST" });
     const body = await reply.json().catch(() => null);
     if (!reply.ok) return setError(problem(body));
@@ -235,7 +295,9 @@ export function App() {
     return () => window.removeEventListener("keydown", key);
   });
 
-  const ask = (op: Operation) => setDialog({ kind: "operation", op, run: (values) => run({ op: "run", name: op.name, values }) });
+  /** A function that compares two images first asks which image is the second one. */
+  const ask = (op: Operation) => (op.reference ? setDialog({ kind: "second", op }) : setDialog({ kind: "operation", op, run: (values) => run({ op: "run", name: op.name, values }) }));
+  const chooseSecond = (op: Operation, id: string) => setDialog({ kind: "operation", op, second: images.find((i) => i.id === id)?.name, run: (values) => run({ op: "run", name: op.name, values, second: id }) });
   const sphere: Operation = {
     name: "New noisy sphere",
     doc: "A test volume: a bright ball on a darker background, with noise.",
@@ -243,6 +305,63 @@ export function App() {
     reference: false,
     settings: [{ name: "size", default: "64", choices: [] }, { name: "noise", default: "40", choices: [] }],
   };
+
+  /** Switch to, copy or close an image of the list. */
+  const imageAct = (id: string, what: "current" | "duplicate" | "close") => change(() => fetch(`/api/images/${id}/${what}`, { method: "POST" }));
+  const imageRename = (id: string, name: string) =>
+    change(() => fetch(`/api/images/${id}/rename`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }));
+
+  // ---- making an image from words, on this computer's own models
+  const openMedia = (kind: "image" | "image-edit") => {
+    setOverview(null);
+    setDialog({ kind: "media", media: kind });
+    fetch("/api/media").then((r) => (r.ok ? r.json() : "off")).then(setOverview).catch(() => setOverview("off")); // what the host has, read each time
+  };
+  const startMakingImage = async (wish: Wish) => {
+    setError("");
+    const job = await startMaking(wish);
+    setMaking({ job, wish });
+  };
+  const stopMaking = async () => {
+    if (!making) return;
+    try {
+      await cancelJob(making.job.id);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  // while a job runs, look at it every second; a finished picture opens as a new image
+  const jobId = making?.job.id;
+  const jobState = making?.job.state;
+  useEffect(() => {
+    if (!jobId || !making || finished(making.job)) return;
+    const timer = setInterval(async () => {
+      try {
+        const job = await lookAt(jobId);
+        setMaking((now) => (now && now.job.id === jobId ? { ...now, job } : now));
+      } catch (e) {
+        setError((e as Error).message);
+        setMaking(null);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobId, jobState]);
+  useEffect(() => {
+    if (!making || !finished(making.job)) return;
+    const { job, wish } = making;
+    setMaking(null);
+    if (job.state !== "done") return setError(job.state === "cancelled" ? "Making the image was cancelled." : job.message || "The model couldn't make that image.");
+    (async () => {
+      try {
+        const name = await takeResult(job, wish.prompt);
+        await show();
+        setSaved(`Made ${name}: it is now the current image.`);
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    })();
+  }, [making, show]);
 
   const color = !!info?.color;
   const python = !!info?.python;
@@ -258,7 +377,7 @@ export function App() {
           ? { label: "Open", items: [{ label: "From this computer…", shortcut: "Ctrl+O", run: () => picker.current?.click() }, { rule: true },
               ...(files.length ? files.slice(-30).reverse().map((n) => ({ label: `${n} (my folder)`, run: () => openFromFolder(n), disabled: busy })) : [{ label: "(nothing saved in my folder yet)", run: () => undefined, disabled: true }])] }
           : { label: "Open…", shortcut: "Ctrl+O", run: () => picker.current?.click() },
-        { label: "New", items: [{ label: "Noisy sphere…", run: () => setDialog({ kind: "operation", op: sphere, run: (v) => run({ op: "sphere", size: Number(v.size ?? 64), noise: Number(v.noise ?? 40) }) }) }] },
+        { label: "New", items: [{ label: "Make an image from words…", run: () => openMedia("image"), disabled: !!making }, { label: "Noisy sphere…", run: () => setDialog({ kind: "operation", op: sphere, run: (v) => run({ op: "sphere", size: Number(v.size ?? 64), noise: Number(v.noise ?? 40) }) }) }] },
         { rule: true },
         ...(folder ? [{ label: "Save", items: SAVE_AS.map((f) => ({ label: `.${f}`, run: () => saveToFolder(f), disabled: !info || busy })) }] : []),
         { label: "Export", items: SAVE_AS.map((f) => ({ label: `.${f}`, run: () => saveAs(f), disabled: !info || busy })) },
@@ -269,7 +388,8 @@ export function App() {
       items: [
         { label: "Undo", shortcut: "Ctrl+Z", run: () => post("/api/volume/undo"), disabled: !info?.undo || busy },
         { rule: true },
-        { label: "Keep as second image", run: () => post("/api/volume/reference"), disabled: !info || busy },
+        { label: "Duplicate this image", run: () => current && imageAct(current, "duplicate"), disabled: !info || busy },
+        { label: "Edit this image with words…", run: () => openMedia("image-edit"), disabled: !info || busy || !!making },
       ],
     },
     {
@@ -278,8 +398,8 @@ export function App() {
         { label: "Properties…", run: () => setDialog({ kind: "properties" }), disabled: !info },
         { label: "Adjust", items: [
           { label: "Brightness and contrast…", run: () => setDialog({ kind: "window" }) },
-          { label: "Auto", run: () => data && setWin(autoWindow(data.vol)) },
-          { label: "Reset to the full range", run: () => data && setWin([data.vol.min, data.vol.max]) },
+          { label: "Auto", run: () => focused && setWinOf(focusId, autoWindow(focused.vol)) },
+          { label: "Reset to the full range", run: () => focused && setWinOf(focusId, [focused.vol.min, focused.vol.max]) },
         ] },
         { label: "Lookup table", items: LUTS.map((l) => ({ label: l, run: () => setViews((vs) => vs.map((v) => ({ ...v, lut: l }))), disabled: color })) },
         { rule: true },
@@ -299,16 +419,11 @@ export function App() {
     { title: "Help", items: [{ label: "What can I do here?", run: () => setDialog({ kind: "help" }) }] },
   ];
 
-  const shared: Shared | null = data && {
-    vol: data.vol,
-    buffer: data.buffer,
-    color,
-    cursor,
-    setCursor,
-    window: win,
-    setWindow: setWin,
-    tool,
-    hover: setHover,
+  /** What a window needs of the image it shows (the current one, unless it was given another). Null until that image has been fetched. */
+  const sharedFor = (v: ViewState): Shared | null => {
+    const id = v.image ?? current;
+    const l = store[id];
+    return l && { vol: l.vol, buffer: l.buffer, color: l.color, cursor: l.cursor, setCursor: (c) => setCursorOf(id, c), window: l.win, setWindow: (w) => setWinOf(id, w), tool, hover: setHover };
   };
 
   const shown = views.slice(0, LAYOUTS[layout][1]);
@@ -321,10 +436,35 @@ export function App() {
     setLayout(["l1", "l1", "l2h", "l3", "l4", "l4"][shown.length - 1]);
   };
 
+  // fetch the pixels of every image a window shows, when they are new or have changed
+  useEffect(() => {
+    const need = new Set(views.slice(0, LAYOUTS[layout][1]).map((v) => v.image ?? current));
+    for (const entry of images) if (need.has(entry.id) && store[entry.id]?.revision !== entry.revision) mount(entry);
+  }, [images, current, views, layout, store, mount]);
+
+  // windows whose axes don't exist in the image they show start afresh for it (as they did when a file of another shape was opened)
+  useEffect(() => {
+    setViews((old) => {
+      const now = store[current];
+      let next = old;
+      if (now && old.some((v) => !v.image && !fits(v, now.vol, now.color))) {
+        const start = startingViews(now.vol.dim, now.color);
+        next = old.map((v, i) => (v.image ? v : { ...start[i], image: undefined }));
+      }
+      next = next.map((v) => {
+        const l = v.image ? store[v.image] : undefined;
+        if (!v.image || !l || fits(v, l.vol, l.color)) return v;
+        const [first] = startingViews(l.vol.dim, l.color);
+        return { ...v, kind: "slice", h: first.h, v: first.v, d: first.d };
+      });
+      return next.every((v, i) => v === old[i]) ? old : next;
+    });
+  }, [store, current]);
+
   const onScreen = () =>
     info
       ? `A ${info.shape.length}D volume, NumPy shape ${info.shape.join("×")}, ${info.dtype}, values ${info.min} to ${info.max}, mean ${info.mean}. ` +
-        (info.reference ? `A second image (\`reference\`) of shape ${info.reference.join("×")} is kept. ` : "") +
+        `This is the current image, "${info.name}". ${images.length > 1 ? `Open images: ${images.map((i) => `"${i.name}" (${i.shape.join("×")} ${i.dtype})`).join(", ")}. ` : ""}` +
         `Made by, in order: ${info.history.join("; ")}. The crosshair is at viewer position (${cursorNow.current.join(", ")}) (axis 0 is NumPy's last axis).` +
         (info.output ? `\nThe last Python run printed:\n${info.output}` : "") +
         (error ? `\nThe last operation failed: ${error}` : "") +
@@ -349,15 +489,15 @@ export function App() {
         },
         {
           id: "files",
-          label: "Files",
-          icon: "📂",
-          content: <FilesPane info={info} busy={busy} post={post} />,
+          label: "Images",
+          icon: "🖼️",
+          content: <ImagesPane info={info} images={images} current={current} busy={busy} act={imageAct} rename={imageRename} post={post} />,
         },
         {
           id: "process",
           label: "Process",
           icon: "🧪",
-          content: <ProcessPane groups={groups} info={info} run={(name, values) => run({ op: "run", name, values })} script={() => setDialog({ kind: "script" })} />,
+          content: <ProcessPane groups={groups} info={info} run={(name, values) => run({ op: "run", name, values })} ask={ask} script={() => setDialog({ kind: "script" })} />,
         },
         { id: "log", label: "Log", icon: "📜", badge: error ? "!" : 0, content: <LogPane info={info} error={error} /> },
       ]}
@@ -379,28 +519,37 @@ export function App() {
           {toolButton("hand", "✋", "Hand: drag to pan a zoomed picture")}
           <span className="sep" />
           <button className="tool" title="Brightness and contrast" onClick={() => setDialog({ kind: "window" })}>◐</button>
-          <button className="tool" title="Auto brightness and contrast" disabled={!data} onClick={() => data && setWin(autoWindow(data.vol))}>A</button>
+          <button className="tool" title="Auto brightness and contrast" disabled={!focused} onClick={() => focused && setWinOf(focusId, autoWindow(focused.vol))}>A</button>
           <span className="sep" />
           <label className="inline">Layout <select value={layout} onChange={(e) => setLayout(e.target.value)}>{Object.entries(LAYOUTS).map(([id, [label]]) => <option key={id} value={id}>{label}</option>)}</select></label>
           <span className="grow" />
-          <span className="info">{busy ? "Working…" : info ? `${info.shape.join("×")}  ${info.dtype}${info.reference ? "  (+ second image)" : ""}` : "Loading…"}</span>
+          {making && (
+            <span className="making" role="status">
+              {making.wish.kind === "image-edit" ? "Changing the image" : "Making an image"}: {working(making.job.state) ? `${making.job.state}${making.job.progress ? ` ${Math.round(making.job.progress * 100)}%` : ""}` : making.job.state}
+              {making.job.message ? ` (${making.job.message})` : ""}{" "}
+              <button className="link" onClick={stopMaking}>Cancel</button>
+            </span>
+          )}
+          <span className="info">{busy ? "Working…" : info ? `${info.name}  ${info.shape.join("×")}  ${info.dtype}${images.length > 1 ? `  (${images.length} images open)` : ""}` : "Loading…"}</span>
         </div>
         {saved && <p className="alert" role="status">{saved} <button className="link" onClick={() => setSaved("")}>Dismiss</button></p>}
         {error && <p className="alert" role="alert">{error} <button className="link" onClick={() => setError("")}>Dismiss</button></p>}
         {info && !engine && <p className="alert">ndl's filters are off: they couldn't be built. They need a C++ compiler and Python's development headers.</p>}
         <div className={`workspace ${layout}`}>
-          {shared && shown.map((v) => <ViewWindow key={v.id} shared={shared} view={v} patch={patch(v.id)} active={active === v.id} focus={() => setActive(v.id)} close={() => closeView(v.id)} maximize={() => { setViews((vs) => [...vs.filter((x) => x.id === v.id), ...vs.filter((x) => x.id !== v.id)]); setLayout("l1"); }} />)}
-          {!shared && <p className="muted pad">Loading…</p>}
+          {shown.map((v) => { const shared = sharedFor(v); return shared ? <ViewWindow key={v.id} images={images} current={current} shared={shared} view={v} patch={patch(v.id)} active={active === v.id} focus={() => setActive(v.id)} close={() => closeView(v.id)} maximize={() => { setViews((vs) => [...vs.filter((x) => x.id === v.id), ...vs.filter((x) => x.id !== v.id)]); setLayout("l1"); }} /> : <p key={v.id} className="muted pad">Loading…</p>; })}
         </div>
         <footer className="status">
           <span className="readout">{hover || (info?.output ? "Done: see the log for what it printed." : "")}</span>
         </footer>
-        {dialog?.kind === "operation" && info && <OperationDialog op={dialog.op} info={info} run={dialog.run} close={() => setDialog(null)} />}
-        {dialog?.kind === "raw" && <RawDialog names={dialog.files.map((f) => f.name)} close={() => setDialog(null)} go={(r) => { const files = dialog.files; setDialog(null); upload(files, r); }} />}
-        {dialog?.kind === "window" && data && <WindowDialog vol={data.vol} window={win} set={setWin} auto={() => setWin(autoWindow(data.vol))} close={() => setDialog(null)} />}
+        {dialog?.kind === "operation" && <OperationDialog op={dialog.op} run={dialog.run} second={dialog.second} close={() => setDialog(null)} />}
+        {dialog?.kind === "second" && <SecondImageDialog op={dialog.op.name} images={images} current={current} close={() => setDialog(null)} go={(id) => chooseSecond(dialog.op, id)} />}
+        {dialog?.kind === "several" && <SeveralDialog names={dialog.files.map((f) => f.name)} close={() => setDialog(null)} go={(stack) => { const files = dialog.files; setDialog(null); startUpload(files, stack); }} />}
+        {dialog?.kind === "raw" && <RawDialog names={dialog.files.map((f) => f.name)} close={() => setDialog(null)} go={(r) => { const { files, stack } = dialog; setDialog(null); upload(files, stack, r); }} />}
+        {dialog?.kind === "media" && <MediaDialog kind={dialog.media} overview={overview} image={images.find((i) => i.id === current)} start={startMakingImage} close={() => setDialog(null)} />}
+        {dialog?.kind === "window" && focused && <WindowDialog vol={focused.vol} window={focused.win} set={(w) => setWinOf(focusId, w)} auto={() => setWinOf(focusId, autoWindow(focused.vol))} close={() => setDialog(null)} />}
         {dialog?.kind === "properties" && info && data && <PropertiesDialog info={info} vol={data.vol} color={color} close={() => setDialog(null)} />}
         {dialog?.kind === "help" && <HelpDialog options={options} close={() => setDialog(null)} />}
-        {dialog?.kind === "script" && <ScriptDialog code={code} setCode={setCode} busy={busy} python={python} close={() => setDialog(null)} run={() => run({ op: "python", title: "my script", code })} />}
+        {dialog?.kind === "script" && <ScriptDialog code={code} setCode={setCode} busy={busy} python={python} others={otherImages(images, current)} second={scriptSecond} setSecond={setScriptSecond} close={() => setDialog(null)} run={() => run({ op: "python", title: "my script", code, second: scriptSecond || null })} />}
       </div>
     </AppShell>
   );
