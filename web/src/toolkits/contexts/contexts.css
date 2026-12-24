@@ -50,3 +50,5 @@
 .cx-clash { border: 1px solid var(--line, #ddd6c8); border-radius: 8px; display: flex; flex-direction: column; gap: 4px; }
 .cx-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
 .cx-sides pre { max-height: 220px; overflow: auto; white-space: pre-wrap; border: 1px solid var(--line, #ddd6c8); border-radius: 6px; padding: 6px; font-size: .8rem; }
+.cx-unsent { margin: 0; font-weight: 600; color: var(--cx-warn, #b45309); }
+.cx-switch { display: block; }

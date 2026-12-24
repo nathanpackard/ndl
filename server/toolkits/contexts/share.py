@@ -5,6 +5,7 @@ folder. Standard library only.
 Nothing here runs unless the person asks. A shared project has one history that everyone adds to; nothing is ever
 overwritten or thrown away, and a clash leaves everything as it was until the person has chosen.
 """
+import json
 import os
 import re
 import shutil
@@ -62,6 +63,23 @@ def _out(folder, *args, ok=True):
     return _run(folder, *args, ok=ok).stdout.decode("utf-8", "replace").strip()
 
 
+def _plain(why):
+    """A git failure as one plain sentence for someone who doesn't know git."""
+    low = why.lower()
+    if "took too long" in low or "could not resolve" in low or "unable to access" in low or "could not read from remote" in low \
+            or "connection" in low or "network" in low or "unable to connect" in low:
+        return "can't reach the shared copy (check the connection)."
+    if "rejected" in low or "non-fast-forward" in low or "fetch first" in low or "failed to push" in low:
+        return "the shared copy refused it, probably because it changed again. Try Send in a moment."
+    if "authentication" in low or "permission denied" in low or "403" in low or "denied" in low:
+        return "you aren't allowed to send there (check you're signed in)."
+    if "save (or discard)" in low:
+        return "some changes aren't saved yet; save or discard them, then send."
+    if "unrelated histories" in low or "already holds something else" in low:
+        return "the shared copy already holds something else."
+    return "it couldn't be sent just now."
+
+
 def _address(address):
     address = (address or "").strip()
     if not ADDRESS.match(address):
@@ -94,10 +112,39 @@ class Sharing:
     auto_save=False: for an app where the person saves deliberately. Only what they saved is sent, and others'
     changes wait while something unsaved is in the way."""
 
-    def __init__(self, root, leave_out=(), auto_save=True):
+    def __init__(self, root, leave_out=(), auto_save=True, folder=".bugalug"):
         if not isinstance(root, (str, os.PathLike)):
             raise LookupError("Sharing isn't available while the app runs in its sandbox yet: it needs the project's folder itself.")
         self.root, self.leave_out, self.auto_save = Path(root), tuple(leave_out), auto_save
+        self.folder = folder  # the context's own settings folder (its manifest lives there too)
+
+    # ------------------------------------------------------------------ this person's choices about sharing
+
+    def _settings_file(self):
+        """Kept in <folder>/state/, which stays on this computer (never in the project's history, never sent):
+        whether to send is each person's own choice, not something a collaborator's copy should inherit."""
+        return self.root / self.folder / "state" / "sharing.json"
+
+    def settings(self):
+        try:
+            found = json.loads(self._settings_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            found = {}
+        return {"send_after_saving": found.get("send_after_saving") is True}  # off unless chosen
+
+    def set_send_after_saving(self, on):
+        if self._own_repository():  # keep it out of the history without touching any tracked file
+            exclude = Path(self.out("rev-parse", "--git-path", "info/exclude"))
+            exclude = exclude if exclude.is_absolute() else self.root / exclude
+            line = f"/{self.folder.strip('/')}/state/"
+            have = exclude.read_text(encoding="utf-8").splitlines() if exclude.is_file() else []
+            if line not in have:
+                exclude.parent.mkdir(parents=True, exist_ok=True)
+                exclude.write_text("\n".join([*have, line]) + "\n", encoding="utf-8")
+        f = self._settings_file()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({**self.settings(), "send_after_saving": bool(on)}) + "\n", encoding="utf-8")
+        return self.settings()
 
     def git(self, *args, ok=True):
         return _run(self.root, *args, ok=ok)
@@ -127,7 +174,8 @@ class Sharing:
         """{"address" ("" if not shared), "unsaved" (files not saved), "unsent" (saved versions not yet sent),
         "incoming" (versions others sent that aren't here), "who" (their names), "reachable"}
         look: ask the shared copy what's new first. Looking changes none of the person's files."""
-        nothing = {"address": "", "unsaved": 0, "unsent": 0, "incoming": 0, "who": [], "reachable": True}
+        nothing = {"address": "", "unsaved": 0, "unsent": 0, "incoming": 0, "who": [], "reachable": True,
+                   **self.settings()}
         if not self._own_repository():
             return nothing
         address = self._address_now()
@@ -135,9 +183,13 @@ class Sharing:
         theirs = self._theirs() if address else ""
         count = lambda span: int(n) if (n := self.out("rev-list", "--count", "--no-merges", span, ok=False)).isdigit() else 0
         who = self.out("log", "--no-merges", "--format=%an", f"HEAD..{theirs}", ok=False).splitlines() if theirs else []
+        span = f"{theirs}..HEAD" if theirs else "HEAD"
+        unsent = count(span) if address else 0
+        if address and not unsent and self.out("rev-list", "--count", span, ok=False) not in ("", "0"):
+            unsent = 1  # only a merge is waiting: still something to send
         return {"address": address, "unsaved": len(self.out("status", "--porcelain").splitlines()),
-                "unsent": count(f"{theirs}..HEAD" if theirs else "HEAD") if address else 0,
-                "incoming": count(f"HEAD..{theirs}") if theirs else 0, "who": sorted(set(who)), "reachable": reachable}
+                "unsent": unsent, "incoming": count(f"HEAD..{theirs}") if theirs else 0, "who": sorted(set(who)),
+                "reachable": reachable, **self.settings()}
 
     def _commit(self, *args):
         if self.git("commit", "-q", *args, ok=False).returncode:  # no git identity set up
@@ -278,3 +330,22 @@ class Sharing:
             return {**got, "sent": False}
         self.git("push", "-q", "-u", "origin", "HEAD")
         return {**got, "sent": True}
+
+    def after_save(self):
+        """Call right after the person saved. If they chose "Send after saving", do what Send does; if that can't
+        be done the save stands and the reason is said plainly. {"tried": bool, "sent": bool, "message": str,
+        "clash": bool}. Nothing is ever pushed unless the choice is on and the project already has a shared copy."""
+        did = {"tried": False, "sent": False, "message": "", "clash": False}
+        if not self.settings()["send_after_saving"]:
+            return did
+        not_sent = lambda why: {**did, "tried": True, "message": f"Saved, not sent: {why}"}
+        try:
+            if not self._own_repository() or not self._address_now():
+                return not_sent("this project isn't shared anywhere yet.")
+            got = self.send()
+        except ValueError as e:
+            return not_sent(_plain(str(e)))
+        if got["clashes"]:
+            return {**not_sent("you and someone else changed the same thing. Open Share to choose what to keep."),
+                    "clash": True}
+        return {**did, "tried": True, "sent": True, "message": "Saved and sent."}

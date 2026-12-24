@@ -280,7 +280,7 @@ class TwoPeople(Base):
 
     def test_what_is_left_out_stays_here(self):
         self.assertFalse((self.ben / "picture.png").exists())
-        self.assertEqual(self.a.status(), {"address": str(self.address), "unsaved": 0, "unsent": 0, "incoming": 0, "who": [], "reachable": True})
+        self.assertEqual(self.a.status(), {"address": str(self.address), "unsaved": 0, "unsent": 0, "incoming": 0, "who": [], "reachable": True, "send_after_saving": False})
 
     def test_looking_tells_who_sent_what_and_changes_nothing(self):
         (self.ben / "notes.md").write_text("Ben's\n")
@@ -472,6 +472,125 @@ class AskingTheHost(unittest.TestCase):
             self.assertTrue(in_sandbox())
         with mock.patch.dict(os.environ, {"BUGALUG_CONTEXT": "", "BUGALUG_AI_URL": "http://x"}):
             self.assertFalse(in_sandbox())
+
+
+class SendAfterSaving(Base):
+    """Saving may also send, if the person chose it: and if it can't, the save stands and says why."""
+
+    def setUp(self):
+        super().setUp()
+        self.address = self.tmp / "shared.git"
+        git(self.tmp, "init", "-q", "--bare", str(self.address))
+        self.ann = self.tmp / "ann"
+        self.ann.mkdir()
+        (self.ann / "story.md").write_text("Once.\n")
+        self.s = Sharing(self.ann, auto_save=False)
+        self.h = History(self.ann)
+        self.s.save()
+        self.s.git("add", "-A")
+        self.s._commit("-m", "first")
+
+    def share(self):
+        self.s.connect(str(self.address))
+        self.s.send()
+
+    def edit(self, text):
+        (self.ann / "story.md").write_text(text)
+        self.h.save("edit")
+
+    def remote_head(self):
+        return git(self.address, "rev-parse", "HEAD") if git(self.address, "branch") else ""
+
+    def test_off_by_default_and_never_pushes_when_off(self):
+        self.share()
+        before = self.remote_head()
+        self.assertFalse(self.s.settings()["send_after_saving"])
+        self.edit("Twice.\n")
+        self.assertEqual(self.s.after_save(), {"tried": False, "sent": False, "message": "", "clash": False})
+        self.assertEqual(self.remote_head(), before)
+        self.assertEqual(self.s.status()["unsent"], 1)  # the marker works with the setting off
+
+    def test_on_sends_the_save(self):
+        self.share()
+        self.s.set_send_after_saving(True)
+        self.edit("Twice.\n")
+        done = self.s.after_save()
+        self.assertTrue(done["sent"])
+        self.assertEqual(self.remote_head(), git(self.ann, "rev-parse", "HEAD"))
+        self.assertEqual(self.s.status()["unsent"], 0)
+
+    def test_the_choice_stays_out_of_the_history(self):
+        self.share()
+        self.s.set_send_after_saving(True)
+        self.assertEqual(git(self.ann, "status", "--porcelain"), "")
+        self.assertNotIn(".bugalug", git(self.ann, "ls-files"))
+        self.assertTrue(Sharing(self.ann).settings()["send_after_saving"])
+        self.s.set_send_after_saving(False)
+        self.assertFalse(self.s.settings()["send_after_saving"])
+
+    def test_no_shared_copy(self):
+        self.s.set_send_after_saving(True)
+        self.edit("Twice.\n")
+        done = self.s.after_save()
+        self.assertFalse(done["sent"])
+        self.assertEqual(done["message"], "Saved, not sent: this project isn't shared anywhere yet.")
+
+    def test_a_clash_sends_nothing(self):
+        self.share()
+        ben = clone(str(self.address), self.tmp / "bens", "story.md")
+        b = Sharing(ben, auto_save=False)
+        (ben / "story.md").write_text("Ben's.\n")
+        History(ben).save("ben")
+        b.send()
+        before = self.remote_head()
+        self.s.set_send_after_saving(True)
+        self.edit("Ann's.\n")
+        done = self.s.after_save()
+        self.assertTrue(done["clash"])
+        self.assertFalse(done["sent"])
+        self.assertTrue(done["message"].startswith("Saved, not sent: you and someone else changed the same thing"))
+        self.assertEqual(self.remote_head(), before)
+        self.assertEqual((self.ann / "story.md").read_text(), "Ann's.\n")  # nothing changed here either
+        self.assertEqual(git(self.ann, "status", "--porcelain"), "")
+
+    def test_offline(self):
+        self.share()
+        self.s.set_send_after_saving(True)
+        shutil.rmtree(self.address)
+        self.edit("Twice.\n")
+        done = self.s.after_save()
+        self.assertFalse(done["sent"])
+        self.assertTrue(done["message"].startswith("Saved, not sent: "))
+        self.assertEqual(self.s.status()["unsent"], 1)
+
+    def test_push_refused(self):
+        self.share()
+        self.s.set_send_after_saving(True)
+        hook = self.address / "hooks" / "pre-receive"
+        hook.write_text("#!/bin/sh\necho nope >&2\nexit 1\n")
+        hook.chmod(0o755)
+        self.edit("Twice.\n")
+        done = self.s.after_save()
+        self.assertFalse(done["sent"])
+        self.assertTrue(done["message"].startswith("Saved, not sent: "))
+        self.assertEqual(git(self.ann, "log", "-1", "--format=%s"), "edit")  # the save stands
+
+    def test_through_the_api(self):
+        self.share()
+        app = FastAPI()
+        app.include_router(sharing_router(lambda id: Sharing(self.ann, auto_save=False)))
+        app.include_router(history_router(lambda: History(self.ann), after_save=lambda: Sharing(self.ann, auto_save=False)))
+        c = TestClient(app)
+        self.assertFalse(c.get("/api/sharing").json()["send_after_saving"])
+        (self.ann / "story.md").write_text("Two.\n")
+        r = c.post("/api/history/save", json={"message": "m"}).json()
+        self.assertEqual((r["sent"], r["message"]), (False, ""))
+        self.assertEqual(c.get("/api/sharing").json()["unsent"], 1)
+        self.assertTrue(c.post("/api/sharing/settings", json={"send_after_saving": True}).json()["send_after_saving"])
+        (self.ann / "story.md").write_text("Three.\n")
+        r = c.post("/api/history/save", json={"message": "m2"}).json()
+        self.assertTrue(r["sent"])
+        self.assertEqual(c.get("/api/sharing").json()["unsent"], 0)
 
 
 class SharingInTheDataSpace(unittest.TestCase):

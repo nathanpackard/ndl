@@ -111,6 +111,23 @@ describe("HistoryPanel", () => {
     expect(onChanged).toHaveBeenCalled();
   });
 
+  it("shows what is saved but not sent, and the reason when a save could not be sent", async () => {
+    let unsent = 2;
+    fakeServer({
+      "GET /api/history": () => ({ unsaved: [{ file: "notes/a.md", change: "changed", bookkeeping: false }], versions: [] }),
+      "GET /api/sharing": () => ({ address: "git@h:a/b.git", unsaved: 1, unsent, incoming: 0, who: [], reachable: true, send_after_saving: true }),
+      "POST /api/history/save": () => {
+        unsent = 3;
+        return { ref: "x1", sent: false, clash: false, message: "Saved, not sent: can't reach the shared copy (check the connection)." };
+      },
+    });
+    render(<HistoryPanel />);
+    expect(await screen.findByText("2 saved changes not sent")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/Saved, not sent: can't reach/)).toBeTruthy();
+    expect(await screen.findByText("3 saved changes not sent")).toBeTruthy();
+  });
+
   it("shows what changed in a version, undoes it, and restores only after confirming", async () => {
     const server = history();
     render(<HistoryPanel />);

@@ -27,7 +27,7 @@ from .history import History
 from .library import Library, bugalug_home
 from .share import Sharing, clone, folders
 
-VERSION = "1.12.0"
+VERSION = "1.13.0"
 
 
 class ContextItem(Reply):
@@ -232,6 +232,9 @@ class SaveRequest(BaseModel):
 
 class Saved(Reply):
     ref: Optional[str] = Field(None, description="null: there was nothing to save")
+    sent: bool = Field(False, description="it was also sent to the shared copy (the person chose Send after saving)")
+    message: str = Field("", description="\"Saved, not sent: <reason>\" when sending was wanted and couldn't be done")
+    clash: bool = Field(False, description="not sent because two people changed the same thing: choose in Share")
 
 
 class RefRequest(BaseModel):
@@ -246,7 +249,9 @@ class DiffView(Reply):
     diff: str
 
 
-def history_router(get_history: Callable[[], Optional[History]], prefix="/api/history") -> APIRouter:
+def history_router(get_history: Callable[[], Optional[History]], prefix="/api/history",
+                   after_save: Callable[[], Optional[Sharing]] = lambda: None) -> APIRouter:
+    """after_save(): the Sharing for the same context, so a save also sends when the person chose "Send after saving"."""
     r = APIRouter(prefix=prefix, tags=["history"])
 
     def h() -> History:
@@ -263,7 +268,10 @@ def history_router(get_history: Callable[[], Optional[History]], prefix="/api/hi
 
     @r.post("/save", response_model=Saved)
     def save(req: SaveRequest) -> Saved:
-        return Saved(ref=_guard(lambda: h().save(req.message)))
+        ref = _guard(lambda: h().save(req.message))
+        sharing = after_save()
+        done = sharing.after_save() if sharing is not None else {}
+        return Saved(ref=ref, sent=done.get("sent", False), message=done.get("message", ""), clash=done.get("clash", False))
 
     @r.get("/diff", response_model=DiffView)
     def diff(ref: Optional[str] = None, file: Optional[str] = None) -> DiffView:
@@ -293,6 +301,11 @@ class ShareStatus(Reply):
     incoming: int = 0
     who: list[str] = []
     reachable: bool = True
+    send_after_saving: bool = Field(False, description="a save also sends (this person's choice, kept on this computer)")
+
+
+class SettingsRequest(BaseModel):
+    send_after_saving: bool
 
 
 class Clash(Reply):
@@ -390,6 +403,13 @@ def sharing_router(get_sharing: Callable[[str], Optional[Sharing]], prefix="/api
                 x.connect(req.address)
             return result(x, x.send())
         return _guard(do)
+
+    @r.post("/settings", response_model=ShareStatus)
+    def settings(req: SettingsRequest, id: str = "") -> ShareStatus:
+        """Turn "Send after saving" on or off. Only this choice: the shared copy's address is only ever set by /send."""
+        x = one(id, False)
+        _guard(lambda: x.set_send_after_saving(req.send_after_saving))
+        return ShareStatus(**_guard(x.status))
 
     @r.post("/get", response_model=ShareResult)
     def get(id: str = "") -> ShareResult:

@@ -25,6 +25,10 @@ never edit it; Bugalug upgrades it.
 - App-specific settings for a context go in its manifest (`<folder>/context.json`) under the app's own
   keys; the toolkit only reads and writes app, title, subtitle and author.
 
+- **Send after saving:** pass `after_save=lambda: Sharing(context, folder=<manifest folder>)` to `history_router` (or call
+  `Sharing.after_save()` after your own save). It's the person's choice (Share panel switch), default off, stored in
+  `<folder>/state/sharing.json` on their computer, never in the project's history. Never push on your own.
+
 ## GitHub sign-in
 
 Shown in the sharing panel once this computer has a client id (`"github_client_id"` in ~/.bugalug/settings.json).

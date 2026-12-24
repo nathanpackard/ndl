@@ -3,7 +3,7 @@ import { GitHubSignIn } from "./GitHubSignIn";
 import { useEffect, useState } from "react";
 import { contextsApi, problem } from "./client";
 import type { components } from "./schema";
-import { nextStep, shareBadge, type Sharing, useSharing } from "./useSharing";
+import { nextStep, shareBadge, type Sharing, unsentText, useSharing } from "./useSharing";
 import "./contexts.css";
 
 type Result = components["schemas"]["ShareResult"];
@@ -87,6 +87,11 @@ function Panel({ id = "", noun = "project", onChanged, sharing }: SharePanelProp
   const finish = () => run(sending, () => contextsApi.POST("/api/sharing/resolve", { params: { query: { id } }, body: { theirs, choices, send: sending } }), "Putting it together…");
   const choose = (file: string, choice: Choice) => setChoices((c) => ({ ...c, [file]: choice }));
   const ready = clashes.every((c) => choices[c.file]);
+  async function setAuto(on: boolean) {
+    const { data, error } = await contextsApi.POST("/api/sharing/settings", { params: { query: { id } }, body: { send_after_saving: on } });
+    if (data) setStatus(data);
+    else setMessage(problem(error));
+  }
 
   if (!status) return <p className="cx-muted">{sharing.error || "Looking…"}</p>;
   const step = nextStep(status, noun);
@@ -95,6 +100,7 @@ function Panel({ id = "", noun = "project", onChanged, sharing }: SharePanelProp
   return (
     <div className="cx-share">
       {clashes.length === 0 && <p className="cx-next">{step.say}</p>}
+      {status.address && status.unsent > 0 && <p className="cx-unsent">{unsentText(status.unsent)}</p>}
       {(editing || status.address.startsWith("https://github.com/")) && <GitHubSignIn onChange={look} />}
       {editing && (
         <label className="cx-field">
@@ -130,6 +136,12 @@ function Panel({ id = "", noun = "project", onChanged, sharing }: SharePanelProp
         <button className="cx-primary btn accent" disabled={busy || !ready} onClick={finish}>
           Keep what I chose
         </button>
+      )}
+      {status.address && (
+        <label className="cx-switch">
+          <input type="checkbox" role="switch" checked={status.send_after_saving} onChange={(e) => setAuto(e.target.checked)} /> Send after saving
+          <span className="cx-muted"> Saving also sends your work to the shared copy, so others see it; if it can't be sent, the save still happens.</span>
+        </label>
       )}
       {status.address && (
         <p className="cx-muted cx-where">

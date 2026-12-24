@@ -52,3 +52,6 @@ export function nextStep(s: ShareStatus, noun: string): { say: string; act: "sha
   if (mine) return { say: "You have work the others don't have yet.", act: "send", label: "Send my work" };
   return { say: "You're up to date.", act: null, label: "" };
 }
+
+/** The marker for saved work the shared copy doesn't have yet ("" when there is none). */
+export const unsentText = (n: number): string => (n > 0 ? `${n} saved ${n === 1 ? "change" : "changes"} not sent` : "");

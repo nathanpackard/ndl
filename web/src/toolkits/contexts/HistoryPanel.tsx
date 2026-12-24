@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { ago, type Change, contextsApi, problem, type Version } from "./client";
+import { unsentText } from "./useSharing";
 import "./contexts.css";
 
 export interface HistoryPanelProps {
@@ -19,6 +20,7 @@ export function HistoryPanel({ showBookkeeping = false, onChanged }: HistoryPane
   const [message, setMessage] = useState("");
   const [shown, setShown] = useState<{ title: string; diff: string } | null>(null);
   const [confirm, setConfirm] = useState<string>("");
+  const [unsent, setUnsent] = useState(0);
 
   const load = useCallback(async () => {
     const { data, error } = await contextsApi.GET("/api/history");
@@ -27,6 +29,8 @@ export function HistoryPanel({ showBookkeeping = false, onChanged }: HistoryPane
       setUnsaved(data.unsaved);
       setVersions(data.versions);
     }
+    const share = await contextsApi.GET("/api/sharing", { params: { query: { id: "" } } }); // no network: what's already known
+    setUnsent(share.data?.address ? share.data.unsent : 0);
   }, []);
   useEffect(() => {
     load();
@@ -63,6 +67,7 @@ export function HistoryPanel({ showBookkeeping = false, onChanged }: HistoryPane
           {notice}
         </p>
       )}
+      {unsent > 0 && <p className="cx-unsent">{unsentText(unsent)}</p>}
       <section>
         <h3>Unsaved {changes.length > 0 && <span className="cx-muted">({changes.length})</span>}</h3>
         {changes.length === 0 ? (

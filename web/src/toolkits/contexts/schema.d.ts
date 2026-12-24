@@ -398,6 +398,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/sharing/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Settings
+         * @description Turn "Send after saving" on or off. Only this choice: the shared copy's address is only ever set by /send.
+         */
+        post: operations["settings_api_sharing_settings_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sharing/get": {
         parameters: {
             query?: never;
@@ -811,6 +831,24 @@ export interface components {
              * @description null: there was nothing to save
              */
             ref: string | null;
+            /**
+             * Sent
+             * @description it was also sent to the shared copy (the person chose Send after saving)
+             * @default false
+             */
+            sent: boolean;
+            /**
+             * Message
+             * @description "Saved, not sent: <reason>" when sending was wanted and couldn't be done
+             * @default
+             */
+            message: string;
+            /**
+             * Clash
+             * @description not sent because two people changed the same thing: choose in Share
+             * @default false
+             */
+            clash: boolean;
         };
         /** SendRequest */
         SendRequest: {
@@ -820,6 +858,11 @@ export interface components {
              * @default
              */
             address: string;
+        };
+        /** SettingsRequest */
+        SettingsRequest: {
+            /** Send After Saving */
+            send_after_saving: boolean;
         };
         /** ShareResult */
         ShareResult: {
@@ -877,6 +920,12 @@ export interface components {
              * @default true
              */
             reachable: boolean;
+            /**
+             * Send After Saving
+             * @description a save also sends (this person's choice, kept on this computer)
+             * @default false
+             */
+            send_after_saving: boolean;
         };
         /** TeamResult */
         TeamResult: {
@@ -1606,6 +1655,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ShareResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    settings_api_sharing_settings_post: {
+        parameters: {
+            query?: {
+                id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShareStatus"];
                 };
             };
             /** @description Validation Error */
