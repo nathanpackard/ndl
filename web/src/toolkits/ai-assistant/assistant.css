@@ -185,7 +185,7 @@
 .ai-account progress { width: 100%; }
 .ai-account input[type=password] { flex: 1; min-width: 10em; }
 .ai-fold > summary { cursor: pointer; font-weight: 600; margin: 6px 0; }
-.ai-status { margin: 6px 0; font-size: 0.9em; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.ai-status { flex: 0 0 auto; margin: 0; font-size: 0.9em; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .ai-status-work { color: var(--ai-accent); }
 .ai-status-ask { color: #a14a00; font-weight: 600; }
 .ai-status em { color: #a14a00; }

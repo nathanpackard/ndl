@@ -458,7 +458,6 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
           </div>
         ))}
         {busy && live && <Markdown text={live.split("```")[0]} />}
-        {busy && <Status turn={turns[turns.length - 1]} live={live} />}
         {turns.length === 0 && (
           <div className="ai-choices">
             {suggestions.map((s) => <button key={s} onClick={() => send(s)}>{s}</button>)}
@@ -483,6 +482,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
           )}
         </div>
       )}
+      {busy && <Status turn={turns[turns.length - 1]} live={live} />}
       {queue.length > 0 && cid && <Queue api={api} cid={cid} items={queue} onChange={setQueue} name={name} busy={busy} onStop={stop}
         onEdit={(t) => { setDraft((d) => (d.trim() ? `${d.trimEnd()}\n\n${t}` : t)); box.current?.focus(); }} />}
       <form
