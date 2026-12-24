@@ -68,6 +68,10 @@ class AssistantLimits(unittest.TestCase):
         self.assertEqual(list(folder.iterdir()), [])
         self.assertNotIn(API, assistant.prompt(None))
 
+    def test_settings_are_the_toolkits_place_in_the_folder(self):
+        folder = Path(tempfile.mkdtemp())
+        self.assertEqual(make_assistant(folder).settings.file(), folder / ".assistant" / "settings.json")
+
     def test_no_web_access(self):
         allowed = make_assistant(None).policy.allowed_tools
         self.assertNotIn("WebSearch", allowed)
