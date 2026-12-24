@@ -136,6 +136,22 @@ Helpers and skills are files in the context (`.claude/agents`, `.claude/skills`)
 lists what looks wrong with advice and a one-click request for the assistant, takes a pasted skill (checked before saved) and
 edits a helper from a form. Checks that are about one app's content (a book's comments, say) belong in that app, not here.
 
+## Embeddings (2.50)
+
+`from .toolkits.ai_assistant import embed`: `embed.embed(["text", …])` gives `.vectors` (one per text), `.engine` and `.dimensions`;
+`embed.embed_images([path_or_bytes])` the same for pictures, and `embed.embed_images(texts=["a red kite"])` makes words into the pictures'
+space (to find pictures by what they show). Always through this: never call Ollama, CLIP or a model library for embeddings in the app. The host
+chooses the model, so store `engine` beside the vectors and embed again if it changes. Catch `embed.Unembedded` and show its message (its `code`
+is `no_model` when this computer has no such model: pictures have none yet, so say that and carry on without them). Send the call from a thread
+with the request's context (`asyncio.to_thread`). The host limits one call to 64 texts / 512 KB (16 pictures / 8 MB); the client already groups.
+
+## The context bar (2.51)
+
+Where the person is, the passage and what they listened to since their last message are one line above the conversation, drawn by the
+toolkit: pass `contextBar` (see `ContextBarData`) and update it as things change. Don't put your own "Responding to…" blocks in
+`slots.belowHeader` or write the provider notice yourself (it is the footer under the message box: whole the first time in a
+conversation and when the provider changes, then tiny, always naming where the text goes).
+
 ## Models and privacy
 
 The person picks: their Claude login (the owner only, when they've turned it on), Anthropic, Google or OpenAI

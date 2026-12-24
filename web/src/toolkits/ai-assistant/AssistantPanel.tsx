@@ -1,3 +1,4 @@
+import { ContextBar, Notice, type ContextBarData } from "./ContextBar";
 import { screenSummary } from "./screen";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Action, instructions, parseBlocks, parseChoices, parseReply } from "./actions";
@@ -39,6 +40,9 @@ export interface AssistantPanelProps {
   /** Told when the overview arrives: may the people using the app change what the assistant works from (so "learn from this" makes sense)? */
   onLearning?: (allowed: boolean) => void;
   slots?: (slots: { headerEnd: HTMLElement; belowHeader: HTMLElement }) => void;
+  /** Where the person is, the passage and what they have heard since their last message, as one compact line above the conversation (open it for the rest).
+   *  Pass it again with every change. Without it there is no such line. */
+  contextBar?: ContextBarData | null;
   /** The host's own card for an event it adds to a turn (return nothing to leave the event to the panel). */
   renderEvent?: (event: Record<string, unknown>) => React.ReactNode;
   /** The app's own tabs on the settings screen (⚙), after the assistant's. */
@@ -74,7 +78,7 @@ const kept = {
   },
 };
 
-export function AssistantPanel({ conversation, mode, onConversation, onEdited, placeholder, contextId, context, actions = [], suggestions = [], afterReply, onStatus, command, prefill, onDictate, slots, onLearning, renderEvent, onDocument, settingsSections }: AssistantPanelProps) {
+export function AssistantPanel({ conversation, mode, onConversation, onEdited, placeholder, contextId, context, actions = [], suggestions = [], afterReply, onStatus, command, prefill, onDictate, slots, contextBar, onLearning, renderEvent, onDocument, settingsSections }: AssistantPanelProps) {
   const api = useMemo(() => assistantClient(contextId), [contextId]);
   const modelKey = "ai-model", lastKey = `ai-conversation:${contextId ?? ""}`;
   const [model, setModel] = useState(() => kept.get(modelKey));
@@ -95,6 +99,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
   const [error, setError] = useState("");
   const [draft, setDraft] = useState("");
   const [pages, setPages] = useState(1);
+  const [told, setTold] = useState("");   // the conversation and provider the notice was last followed by a message to
   const [planned, setPlanned] = useState(0); // the time the person asked it to carry on at by itself
   const retried = useRef(new Set<number>());
   useEffect(() => { setPages(1); setPlanned(0); }, [cid]);
@@ -231,6 +236,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
     const { data, error } = await api.POST("/api/assistant/conversations/{cid}/send",
       { params: { path: { cid: id } }, body: { text, mode: kind, model: chosen, context: told.filter(Boolean).join("\n\n") } });
     if (error || !data) return setError(problem(error));
+    setTold(`${id}|${(info?.models.find((m) => m.id === (chosen ?? info?.model)) ?? current)?.sends_to ?? ""}`);
     if (said === undefined) setDraft("");
     if (data.state === "queued") {
       setQueue(data.queue);
@@ -402,7 +408,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
         <span ref={headerEnd} className="ai-header-end" />
       </header>
       <div ref={belowHeader} className="ai-below-header" />
-      {current?.sends_to && <p className="ai-muted ai-small">What you discuss here is sent to {current.sends_to}.</p>}
+      <ContextBar bar={contextBar} />
       {view === "settings" && info && (
         <SettingsScreen api={api} info={info} looking={context?.() ?? ""} actions={actions} sections={settingsSections} onClose={() => { refresh(); setView(""); }} onChanged={refresh}
           onAsk={(text) => setDraft(text)} />
@@ -556,6 +562,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
           )}
         </div>
       </form>
+      <Notice sendsTo={current?.sends_to ?? ""} whole={told !== `${cid ?? ""}|${current?.sends_to ?? ""}`} />
     </section>
   );
 }

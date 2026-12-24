@@ -16,8 +16,17 @@ import json
 import os
 import urllib.error
 import urllib.request
+from typing import TypedDict
 
 from . import caller
+
+MESSAGE_KINDS = ("text", "email")
+
+
+class Sendable(TypedDict):
+    allowed: bool
+    why: str
+
 
 RESOURCES = ("ai", "media", "text", "email", "storage")
 
@@ -51,3 +60,16 @@ def can(base=None, timeout=10, opener=None, user=None):
 def may(resource, **kw):
     """One resource's entry from `can()`."""
     return can(**kw)["can"][resource]
+
+
+def may_send(kind, **kw) -> Sendable:
+    """May the current caller send a "text" or an "email" right now? `{"allowed": bool, "why": str}`; `why` is plain words for the greyed button
+    (empty when allowed). Fails closed: an unknown kind, or a host that can't be reached, is not allowed. Same keywords as `can()`."""
+    if kind not in MESSAGE_KINDS:
+        return {"allowed": False, "why": f"Sending {kind!r} isn't something this app can do."}
+    entry = may(kind, **kw)
+    allowed = entry.get("allowed") is True
+    why = entry.get("why") if isinstance(entry.get("why"), str) else ""
+    if not allowed and not why:
+        why = "Not available."
+    return {"allowed": allowed, "why": "" if allowed else why}

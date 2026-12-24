@@ -1,6 +1,8 @@
 """The caller ticket: Guard keeps X-Bugalug-Caller for the request, and caller_headers() sends it back to the gateway."""
 import asyncio
 import contextvars
+import json
+import sys
 import threading
 import time
 import unittest
@@ -9,6 +11,10 @@ from concurrent.futures import ThreadPoolExecutor
 from fastapi.testclient import TestClient
 
 from server.toolkits.app_server import caller, caller_headers, create
+
+
+async def _headers_async():
+    return caller_headers()
 
 
 class Ticket(unittest.TestCase):
@@ -54,15 +60,56 @@ class Ticket(unittest.TestCase):
             self.assertEqual((a["first"], a["after"], a["thread"], a["in_context"]), (want,) * 4)
 
     def test_two_requests_in_one_loop(self):
+        """Overlapping requests on ONE event loop, driven straight through ASGI (no httpx, so it runs in every environment)."""
+        async def call(ticket):
+            headers = [(b"host", b"127.0.0.1")] + ([(b"x-bugalug-caller", ticket.encode())] if ticket else [])
+            scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET", "scheme": "http", "path": "/api/who",
+                     "raw_path": b"/api/who", "query_string": b"pause=0.1", "root_path": "", "headers": headers,
+                     "client": ("127.0.0.1", 1), "server": ("127.0.0.1", 80)}
+            out = {"body": b"", "status": None}
+            sent = False
+
+            async def receive():
+                nonlocal sent
+                if not sent:
+                    sent = True
+                    return {"type": "http.request", "body": b"", "more_body": False}
+                await asyncio.sleep(3600)
+
+            async def send(message):
+                if message["type"] == "http.response.start":
+                    out["status"] = message["status"]
+                elif message["type"] == "http.response.body":
+                    out["body"] += message.get("body", b"")
+            await self.app(scope, receive, send)
+            self.assertEqual(out["status"], 200, out["body"])         # (a refused request must fail loudly, not as a KeyError)
+            return json.loads(out["body"])
+
         async def go():
-            import httpx
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://testserver") as c:
-                return await asyncio.gather(*[c.get("/api/who?pause=0.1", headers={"X-Bugalug-Caller": t}) for t in ("a", "b", "")])
-        try:
-            a, b, none = [r.json() for r in asyncio.run(go())]
-        except ImportError:
-            self.skipTest("no httpx")
+            return await asyncio.gather(*[call(t) for t in ("a", "b", "")])
+        a, b, none = asyncio.run(go())
         self.assertEqual((a["thread"], b["thread"], none["thread"]), ({"X-Bugalug-Caller": "a"}, {"X-Bugalug-Caller": "b"}, {}))
+        self.assertEqual((a["in_context"], b["in_context"], none["in_context"]), ({"X-Bugalug-Caller": "a"}, {"X-Bugalug-Caller": "b"}, {}))
+
+    def test_threads_and_tasks_get_the_context_set_explicitly(self):
+        """Never rely on inheritance defaults (free-threaded builds and Thread(context=...) differ from the default): copy it on purpose."""
+        token = caller.set_ticket("t-7")
+        try:
+            got = {}
+            t = threading.Thread(target=caller.run_in_context(lambda: got.update(explicit=caller_headers())))
+            t.start()
+            t.join()
+            self.assertEqual(got["explicit"], {"X-Bugalug-Caller": "t-7"})
+
+            async def task():
+                return await asyncio.get_running_loop().create_task(asyncio.to_thread(caller_headers))
+            self.assertEqual(asyncio.run(task()), {"X-Bugalug-Caller": "t-7"})
+
+            async def clean():          # a task given an explicit EMPTY context does not see the ticket, whatever the version
+                return await asyncio.get_running_loop().create_task(_headers_async(), context=contextvars.Context())
+            self.assertEqual(asyncio.run(clean()), {})
+        finally:
+            caller.reset_ticket(token)
 
     def test_a_plain_thread_needs_the_context_copied(self):
         token = caller.set_ticket("t-9")
@@ -74,7 +121,8 @@ class Ticket(unittest.TestCase):
             t.start()
             t.join()
             time.sleep(0.1)
-            self.assertEqual(got["plain"], {})
+            if not getattr(sys.flags, "thread_inherit_context", 0):      # (free-threaded builds inherit it; the default builds do not)
+                self.assertEqual(got["plain"], {})
             self.assertEqual(got["copied"], {"X-Bugalug-Caller": "t-9"})
         finally:
             caller.reset_ticket(token)
@@ -152,3 +200,36 @@ class Can(unittest.TestCase):
         got = access.can(base="http://x", opener=lambda r, timeout: self.Reply(b'{"can": {"ai": {"allowed": true, "why": "", "left": null, "unit": "credits"}}}'))
         self.assertTrue(got["can"]["ai"]["allowed"])
         self.assertFalse(got["can"]["storage"]["allowed"])
+
+
+class MaySend(unittest.TestCase):
+    """`access.may_send("text"|"email")`: {allowed, why} for greying out the buttons; fails closed."""
+
+    def ask(self, kind, answer):
+        from server.toolkits.app_server import access
+        return access.may_send(kind, base="http://x", opener=lambda r, timeout: Can.Reply(json.dumps(answer).encode()))
+
+    def test_it_reports_the_hosts_answer_for_each_kind(self):
+        from server.toolkits.app_server import access
+        can = {r: {"allowed": False, "why": "Not available.", "left": None, "unit": ""} for r in access.RESOURCES}
+        can["text"] = {"allowed": False, "why": "Sign in to send texts.", "left": None, "unit": "messages"}
+        can["email"] = {"allowed": True, "why": "", "left": 3, "unit": "messages"}
+        answer = {"level": "user", "access": "public", "can": can}
+        self.assertEqual(self.ask("text", answer), {"allowed": False, "why": "Sign in to send texts."})
+        self.assertEqual(self.ask("email", answer), {"allowed": True, "why": ""})
+
+    def test_it_fails_closed(self):
+        from server.toolkits.app_server import access
+
+        def down(request, timeout):
+            raise OSError("no")
+        for kind in ("text", "email"):
+            got = access.may_send(kind, base="http://x", opener=down)
+            self.assertFalse(got["allowed"])
+            self.assertTrue(got["why"])
+            self.assertFalse(access.may_send(kind, base="")["allowed"])
+        self.assertFalse(access.may_send("fax", base="http://x", opener=down)["allowed"])
+        self.assertTrue(access.may_send("fax")["why"])
+        # a host that says allowed in any way but true, or gives no reason, is still not allowed and still explains itself
+        got = self.ask("text", {"can": {"text": {"allowed": "yes"}}})
+        self.assertEqual(got, {"allowed": False, "why": "Not available."})

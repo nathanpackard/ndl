@@ -192,3 +192,25 @@
 .ai-spin { width: 0.9em; height: 0.9em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: ai-spin 0.9s linear infinite; }
 @keyframes ai-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ai-spin { animation: none; } }
+
+/* the context bar: one line (where you are, what you heard), opened for the rest; the provider notice under the message box */
+.ai-ctx { border: 1px solid var(--ai-line); background: var(--ai-card); border-radius: 8px; font-size: .85em; }
+.ai-ctx .ai-ctx-line { display: block; width: 100%; min-height: 44px; text-align: left; border: 0; background: none; padding: 6px 10px; white-space: normal; overflow-wrap: anywhere; }
+.ai-ctx-place { font-weight: 600; }
+.ai-ctx-off { text-decoration: line-through; color: var(--ai-muted); }
+.ai-ctx-caret { color: var(--ai-muted); }
+.ai-ctx-detail { display: flex; flex-direction: column; gap: 4px; padding: 0 10px 8px; }
+.ai-ctx-detail[hidden] { display: none; }
+.ai-ctx-passage { display: flex; gap: 6px; align-items: flex-start; }
+.ai-ctx-passage p { margin: 0; flex: 1; min-width: 0; font-style: italic; overflow-wrap: anywhere; }
+.ai-ctx-passage textarea { flex: 1; min-width: 0; box-sizing: border-box; }
+.ai-ctx-clip { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ai-ctx-listen { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.ai-ctx-text { flex: 1 1 12em; min-width: 0; }
+.ai-ctx .ai-ctx-btn { min-height: 44px; min-width: 44px; }
+.ai-ctx .ai-ctx-chip { border-radius: 14px; padding: 4px 12px; }
+.ai-ctx .ai-ctx-chip[aria-pressed="true"] { border-color: var(--ai-accent); color: var(--ai-accent); }
+.ai-ctx .ai-ctx-x { border: 0; color: var(--ai-muted); }
+.ai-notice { margin: 0; font-size: .75em; }
+.ai-panel button.ai-notice-tiny { border: 0; padding: 0 2px; text-align: left; text-decoration: none; min-height: 28px; }
+@media (pointer: coarse), (max-width: 640px) { .ai-panel button.ai-notice-tiny { min-height: 44px; } }

@@ -46,3 +46,14 @@ visitors, and a person signed in to the app only gets the fixed amount the owner
 `access.can()` returns every resource (`ai`, `media`, `text`, `email`, `storage`) with the person's `level` (owner, member, user, anonymous). Declare what the
 app uses in bugalug.json (`messaging`, `capabilities`, ...) so the doctor can tell the owner what visitors will not get. If the app signs people in with the
 sign-in toolkit, `Depends(sign_in.person)` already tells the host who they are; otherwise `caller.set_user(id)` (an `l_` id of 26 letters and digits) does.
+
+Messaging: `access.may_send("text")` / `access.may_send("email")` return `{"allowed": bool, "why": str}` (typed `Sendable`): grey out the Text/Email button
+and show `why` when not allowed. It fails closed (unknown kind, host unreachable, anything but `allowed: true` is "no"); sending itself still goes through the
+messaging toolkit, which the host enforces.
+
+## Python versions and context
+
+Supported: Python 3.13 and 3.14 (tested on 3.14.4; the code is standard-library plus pinned fastapi/uvicorn and uses nothing version-specific). The
+caller ticket and signed-in user live in `contextvars`. Do not depend on how threads inherit context (it differs between default and free-threaded
+3.14 builds and with `Thread(context=...)`): in a plain thread or `run_in_executor`, hand the work over with `caller.run_in_context(fn, ...)`;
+`asyncio.to_thread` and tasks already copy it.

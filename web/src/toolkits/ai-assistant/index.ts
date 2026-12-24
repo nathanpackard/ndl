@@ -3,5 +3,6 @@
 //   <AssistantPanel contextId={film} context={() => words} actions={[...]} />
 export { type Action } from "./actions";
 export { AssistantPanel, type AssistantPanelProps } from "./AssistantPanel";
+export { type ContextBarData } from "./ContextBar";
 export { assistantClient, follow, problem, type AssistantEvent, type ConversationView, type Model, type Overview, type QueueItem, type Team } from "./client";
 export { screenSummary } from "./screen";
