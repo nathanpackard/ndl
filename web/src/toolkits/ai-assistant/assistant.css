@@ -214,3 +214,10 @@
 .ai-notice { margin: 0; font-size: .75em; }
 .ai-panel button.ai-notice-tiny { border: 0; padding: 0 2px; text-align: left; text-decoration: none; min-height: 28px; }
 @media (pointer: coarse), (max-width: 640px) { .ai-panel button.ai-notice-tiny { min-height: 44px; } }
+/* The person's own running work (WorkList): one line a job, helpers indented, a 44px Cancel on a phone. */
+.ai-work { flex: 0 0 auto; display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--ai-line); border-radius: 8px; padding: 4px 8px; font-size: 0.9em; }
+.ai-job { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; justify-content: space-between; }
+.ai-job-child { padding-left: 14px; }
+.ai-job-what { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; }
+.ai-job-status { display: block; }
+@media (pointer: coarse), (max-width: 640px) { .ai-panel button.ai-job-cancel { min-height: 44px; min-width: 44px; } }

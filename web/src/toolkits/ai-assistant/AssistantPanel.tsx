@@ -5,6 +5,7 @@ import { type Action, instructions, parseBlocks, parseChoices, parseReply } from
 import { History, isLearning, learnFrom, QuestionCard, SettingsScreen, type SettingsSection } from "./extras";
 import { type AssistantEvent, assistantClient, type ConversationView, follow, type RunState, type Model, type Overview, problem, type QueueItem } from "./client";
 import { Markdown } from "./markdown";
+import { WorkList } from "./WorkList";
 import "./assistant.css";
 
 export interface AssistantPanelProps {
@@ -409,6 +410,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
       </header>
       <div ref={belowHeader} className="ai-below-header" />
       <ContextBar bar={contextBar} />
+      <WorkList api={api} busy={busy} />
       {view === "settings" && info && (
         <SettingsScreen api={api} info={info} looking={context?.() ?? ""} actions={actions} sections={settingsSections} onClose={() => { refresh(); setView(""); }} onChanged={refresh}
           onAsk={(text) => setDraft(text)} />

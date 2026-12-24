@@ -356,6 +356,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assistant/work": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Work
+         * @description The person's own running or waiting work in this app, from the host's scheduler: turns, helpers and the app's own jobs.
+         */
+        get: operations["work_api_assistant_work_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assistant/work/{job}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Work
+         * @description Cancel one of the person's own jobs (and its helpers); the host decides whether they may.
+         */
+        post: operations["cancel_work_api_assistant_work__job__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assistant/conversations/{cid}/note": {
         parameters: {
             query?: never;
@@ -1460,6 +1500,56 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** Work */
+        Work: {
+            /**
+             * Jobs
+             * @default []
+             */
+            jobs: components["schemas"]["WorkItem"][];
+            /**
+             * Busy
+             * @default false
+             */
+            busy: boolean;
+        };
+        /**
+         * WorkItem
+         * @description One piece of the person's own work in this app, as the scheduler tells it (never anyone else's).
+         */
+        WorkItem: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @default
+             */
+            kind: string;
+            /**
+             * What
+             * @default
+             */
+            what: string;
+            /** Parent */
+            parent?: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "waiting" | "running" | "done" | "failed" | "cancelled";
+            /**
+             * Seconds
+             * @default 0
+             */
+            seconds: number;
+            /** Progress */
+            progress?: number | null;
+            /**
+             * Status
+             * @default
+             */
+            status: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -2061,6 +2151,57 @@ export interface operations {
             header?: never;
             path: {
                 cid: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Done"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    work_api_assistant_work_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Work"];
+                };
+            };
+        };
+    };
+    cancel_work_api_assistant_work__job__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job: string;
             };
             cookie?: never;
         };

@@ -28,7 +28,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable, Optional
 
-from . import documents as documents_mod, guard, hooks, loop, models, ollama, team
+from . import documents as documents_mod, guard, hooks, jobs, loop, models, ollama, team
 from .rotate import rotate
 from .questions import TOLD as QUESTION_TOLD, question_cards
 from .steps import plan_steps
@@ -62,6 +62,7 @@ if not AVAILABLE:  # the other models still work; their permissions are answered
 
 RETRIES = 3                    # times in a row a busy or limited provider is tried again by itself
 HISTORY_TURNS = 12             # how much of the conversation a model that keeps no session is told again
+JOB_BEAT = 5                   # seconds between a running turn's reports to the scheduler
 MAX_STEPS = 20                 # model requests in one round (a turn that reaches it is carried on, with a note)
 LOCAL_MAX_STEPS = 40           # a model on this computer takes smaller steps, so it gets more of them
 CAP_CARRY_ONS = 3              # times in a row a round that reached its step limit is carried on by itself
@@ -386,6 +387,8 @@ class Conversation:
         self.capped, self.cap_runs = False, 0   # the last round stopped at its step limit; rounds carried on in a row
         self.retry, self.failures = None, 0   # a message to send again, and how often in a row that's happened
         self.carry = None          # the task that carries on after a limit resets
+        self.job = None            # this turn in Bugalug's one scheduler (jobs.py), and its helpers there by Claude Code's task id
+        self.helpers = {}
 
     @property
     def unattended(self):
@@ -517,6 +520,9 @@ class Conversation:
         if self.carry:  # the person wrote first: no need to carry on by itself
             self.carry.cancel()
             self.carry = None
+        self.job = await jobs.start((self.assistant.name or "Assistant")[:40])
+        watcher = asyncio.get_running_loop().create_task(self._watch_job(self.job)) if self.job else None
+        outcome = "done"
         try:
             await self.turn(text, info)
             await self._after_turn()
@@ -529,11 +535,33 @@ class Conversation:
             if self.finished:
                 done, self.finished = self.finished, None
                 self.emit(done)
+        except BaseException:
+            outcome = "failed"
+            raise
         finally:
+            await self._end_job(watcher, outcome)
             self.busy = False
             self.mark("idle")
             self._maybe_carry_on()
             self._maybe_next()
+
+    async def _watch_job(self, job):
+        """While the turn runs, say so to the scheduler now and then; when it says the job was cancelled (by the person in the host's panel, the app's
+        owner or the admin), stop the turn."""
+        while True:
+            await asyncio.sleep(JOB_BEAT)
+            if await job.report(status=self.run["state"]) == "cancelled":
+                await self.assistant.interrupt(self.id)
+                return
+
+    async def _end_job(self, watcher, outcome):
+        job, helpers, self.job, self.helpers = self.job, list(self.helpers.values()), None, {}
+        if watcher:
+            watcher.cancel()
+        if job:
+            for h in helpers:
+                await h.finish("cancelled")
+            await job.finish("cancelled" if self.interrupted and outcome == "done" else outcome)
 
     def _maybe_carry_on(self):
         """`carry_on`: a limit stopped the turn and said when it resets, so carry on by itself then."""
@@ -878,6 +906,8 @@ class Conversation:
         if not agent:
             return "There's no helper with that name."
         said = []
+        child = await jobs.start(f"Helper: {agent['name']}"[:40], parent=self.job) if self.job else None
+        outcome = "done"
 
         def heard(kind, data):
             if kind == "text":
@@ -903,8 +933,13 @@ class Conversation:
                            lambda: self.interrupted, max_steps=MAX_STEPS, tools=allowed, mounts=self.assistant.mounts(),
                            handlers={**{x.name: (lambda name, inp, x=x: self._extra_call(x, inp))
                                         for x in self.assistant.extra_tools}, "Skill": skill})
+        except BaseException:
+            outcome = "failed"
+            raise
         finally:
             provider.on_text = provider_said
+            if child:
+                await child.finish("cancelled" if self.interrupted else outcome)
         return "\n".join(said) or "It finished without saying anything."
 
     async def _receive(self, turn):
@@ -922,9 +957,16 @@ class Conversation:
                 break
             if TaskStartedMessage and isinstance(msg, TaskStartedMessage):
                 pending.add(msg.task_id)
+                if self.job and len(self.helpers) < 8:
+                    helper = await jobs.start(f"Helper: {msg.description or 'an agent'}"[:40], parent=self.job)
+                    if helper:
+                        self.helpers[msg.task_id] = helper
                 self.emit({"type": "tool", "text": f"working in the background: {msg.description or 'an agent'}", "sub": True})
             elif TaskNotificationMessage and isinstance(msg, TaskNotificationMessage):
                 pending.discard(msg.task_id)
+                helper = self.helpers.pop(msg.task_id, None)
+                if helper:
+                    await helper.finish("done")
             elif isinstance(msg, RateLimitEvent):
                 was = a.limit.view()["state"]
                 a.limit.from_event(msg.rate_limit_info)

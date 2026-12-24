@@ -152,6 +152,12 @@ toolkit: pass `contextBar` (see `ContextBarData`) and update it as things change
 `slots.belowHeader` or write the provider notice yourself (it is the footer under the message box: whole the first time in a
 conversation and when the provider changes, then tiny, always naming where the text goes).
 
+## Work in the scheduler (2.52)
+
+Nothing to wire. A turn is registered with Bugalug's one scheduler as a running `agent` job and each helper as a child of it (`server/jobs.py`:
+`start`, `report`, `finish`, `mine`, `cancel`, over `/host/jobs`); the host keeps the list, the limits and who may see or cancel what. Never keep
+a list of running work of your own, and never call the host's job routes by hand: use `jobs`.
+
 ## Models and privacy
 
 The person picks: their Claude login (the owner only, when they've turned it on), Anthropic, Google or OpenAI

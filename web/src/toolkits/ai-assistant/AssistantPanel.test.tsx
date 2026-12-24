@@ -49,7 +49,7 @@ describe("AssistantPanel", () => {
     await userEvent.type(screen.getByLabelText("Note (optional)"), "nice");
     await userEvent.click(screen.getByRole("button", { name: "Approve edit" }));
     expect(server.calls("POST /api/assistant/approvals/{rid}")[0]).toMatchObject({ params: { rid: "r1" }, body: { allow: true, note: "nice" } });
-    expect(server.unknown).toEqual([]);
+    expect(server.unknown.filter((u) => !u.endsWith("/api/assistant/work"))).toEqual([]);
   });
 
   it("joins the next turn when the record says it is still working after one ended", async () => {
@@ -312,7 +312,7 @@ describe("AssistantPanel", () => {
     expect(onConversation).toHaveBeenCalledWith("old");  // the app is told which conversation is showing
     await openSent();
     expect(screen.getByText("Chapter nine.")).toBeTruthy();
-    expect(server.unknown).toEqual([]);
+    expect(server.unknown.filter((u) => !u.endsWith("/api/assistant/work"))).toEqual([]);
   });
 
   it("offers Learn from this session, which opens the learn mode on that conversation", async () => {
@@ -506,7 +506,7 @@ describe("AssistantPanel", () => {
     await userEvent.click(screen.getByRole("button", { name: "Stay on Sonnet" }));
     expect(server.calls("POST /api/assistant/conversations/{cid}/note")[0].body.text).toContain("declined switching to Opus");
     expect(await screen.findByText(/Staying on Sonnet/)).toBeTruthy();
-    expect(server.unknown).toEqual([]);
+    expect(server.unknown.filter((u) => !u.endsWith("/api/assistant/work"))).toEqual([]);
   });
 
   it("leaves out what means nothing for this assistant", async () => {
@@ -574,7 +574,7 @@ describe("AssistantPanel", () => {
     expect(sent.interactive).toEqual({ small: "do", rewrite: "do" });
     expect(sent.models).toEqual({ chat: "ollama:q" });
     expect(await screen.findByText("Settings saved")).toBeTruthy();
-    expect(server.unknown).toEqual([]);
+    expect(server.unknown.filter((u) => !u.endsWith("/api/assistant/work"))).toEqual([]);
   });
 
   it("one conversations drop-down: New conversation first, earlier ones grouped by day, other modes marked", async () => {
@@ -591,7 +591,7 @@ describe("AssistantPanel", () => {
     expect(screen.getByRole("option", { name: /\[Learn from this session\] Looking back \(1\)/ })).toBeTruthy();
     expect(screen.getByRole("option", { name: /Today's talk \(2\)/ }).textContent).not.toContain("[");  // the usual mode isn't marked
     expect((earlier as HTMLSelectElement).options[0].textContent).toContain("New conversation");
-    expect(server.unknown).toEqual([]);
+    expect(server.unknown.filter((u) => !u.endsWith("/api/assistant/work"))).toEqual([]);
   });
 
   it("sends only what the settings let it carry, and shows only that under What it's told", async () => {
@@ -640,7 +640,7 @@ describe("AssistantPanel", () => {
     expect(await screen.findByText(/No helpers or skills yet/)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Close settings" }));
     expect(screen.queryByRole("tab")).toBeNull();
-    expect(server.unknown).toEqual([]);
+    expect(server.unknown.filter((u) => !u.endsWith("/api/assistant/work"))).toEqual([]);
   });
 
   it("shows only what the creator left open, in the look the creator chose", async () => {

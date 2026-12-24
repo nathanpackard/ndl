@@ -29,7 +29,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..app_server import Reply
-from . import documents, models, team
+from . import documents, jobs, models, team
 from .allowance import Allowance
 from .changes import Watch
 from .engine import AVAILABLE, Assistant, Conversation, Limit, Records, describe_tool, plan_steps
@@ -399,6 +399,23 @@ class Done(Reply):
     message: str = ""
 
 
+class WorkItem(BaseModel):
+    """One piece of the person's own work in this app, as the scheduler tells it (never anyone else's)."""
+    id: str
+    kind: str = ""
+    what: str = ""
+    parent: Optional[str] = None
+    state: Literal["waiting", "running", "done", "failed", "cancelled"]
+    seconds: float = 0
+    progress: Optional[float] = None
+    status: str = ""
+
+
+class Work(Reply):
+    jobs: list[WorkItem] = []
+    busy: bool = False       # the computer is busy with someone else's work (they are never named)
+
+
 def only_this_computer(request: Request):
     """The assistant spends the owner's login, keys and computer: it answers only a page on this computer, addressed
     to it by name (not someone on the network, another site's page, or a site pointing its name here)."""
@@ -682,6 +699,19 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
     async def interrupt(cid: str, a: Assistant = Depends(pick)) -> Done:
         """Stop the current turn (any edit waiting for approval is declined)."""
         return Done(ok=await a.interrupt(cid))
+
+    @r.get("/work", response_model=Work)
+    async def work() -> Work:
+        """The person's own running or waiting work in this app, from the host's scheduler: turns, helpers and the app's own jobs."""
+        out = await jobs.mine()
+        mine = [WorkItem(**{k: j.get(k) for k in WorkItem.model_fields if j.get(k) is not None}) for j in out.get("jobs", []) if j.get("state") in ("waiting", "running")]
+        return Work(jobs=mine, busy=bool(out.get("busy")))
+
+    @r.post("/work/{job}/cancel", response_model=Done)
+    async def cancel_work(job: str) -> Done:
+        """Cancel one of the person's own jobs (and its helpers); the host decides whether they may."""
+        done = await jobs.cancel(job)
+        return Done(ok=bool(done), message="" if done else "That isn't running any more, or it isn't yours to cancel.")
 
     @r.post("/conversations/{cid}/note", response_model=Done)
     def tell(cid: str, told: Told, a: Assistant = Depends(pick)) -> Done:
