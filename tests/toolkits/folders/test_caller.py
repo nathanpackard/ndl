@@ -1,11 +1,11 @@
-"""The caller ticket goes to the gateway on every call the contexts toolkit makes to it, and nowhere else."""
+"""The caller ticket goes to the gateway on every call the folders toolkit makes to it, and nowhere else."""
 import http.server
 import json
 import threading
 import unittest
 
 from server.toolkits.app_server import caller
-from server.toolkits.contexts import folder_client, host_client
+from server.toolkits.folders import folder_client
 
 REPLY = {"path": "/p", "title": "T", "entries": [], "contexts": []}
 
@@ -38,22 +38,19 @@ class Gateway:
 
 
 class Ticket(unittest.TestCase):
-    def test_host_and_folder_calls_carry_the_ticket(self):
+    def test_folder_calls_carry_the_ticket(self):
         gw = Gateway(self)
         token = caller.set_ticket("t-7")
         try:
-            host_client._ask("version", {"name": "x"}, gw.base, 5, "a version")
-            host_client.host_list(gw.base)
             folder_client._post(gw.base, "list", {"folder": "f"})
             status, headers, chunks = folder_client.Folder("f", "a.txt").stream(base=gw.base)
             b"".join(chunks)
         finally:
             caller.reset_ticket(token)
-        self.assertEqual(len(gw.seen), 4)
+        self.assertEqual(len(gw.seen), 2)
         self.assertEqual({t for _, t in gw.seen}, {"t-7"})
 
     def test_no_ticket_sends_no_header(self):
         gw = Gateway(self)
-        host_client._ask("version", {"name": "x"}, gw.base, 5, "a version")
         folder_client._post(gw.base, "list", {"folder": "f"})
         self.assertEqual({t for _, t in gw.seen}, {None})

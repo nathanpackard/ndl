@@ -1,6 +1,6 @@
 """A granted folder of this computer, for an app in a sandbox, shaped like `pathlib.Path`.
 
-    from .toolkits.contexts.folder_client import Folder, granted
+    from .toolkits.folders import Folder, granted
 
     films = Folder("films")                       # the name the owner gave this app's folder (`bugalug folder grant APP films PATH`)
     project = films / "mr-grimes"

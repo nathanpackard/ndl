@@ -21,9 +21,9 @@
   ],
   "toolkits": {
     "app-server": {
-      "version": "1.5.0",
+      "version": "2.0.0",
       "scope": "builtin",
-      "hash": "918251c584690a31",
+      "hash": "753c5296716fa00d",
       "answers": {},
       "python": [
         "fastapi",
@@ -77,27 +77,6 @@
         ]
       }
     },
-    "contexts": {
-      "version": "1.13.0",
-      "scope": "builtin",
-      "hash": "c585b392ad910a45",
-      "answers": {
-        "noun": "result",
-        "folder": ".ndl",
-        "starter": "empty",
-        "versions": false
-      },
-      "python": [],
-      "reach": {
-        "network": [
-          "api.github.com",
-          "github.com"
-        ],
-        "programs": [
-          "git"
-        ]
-      }
-    },
     "media-studio": {
       "version": "1.6.0",
       "scope": "builtin",
@@ -114,6 +93,13 @@
           "delete what has been made"
         ]
       },
+      "python": []
+    },
+    "folders": {
+      "version": "1.0.0",
+      "scope": "builtin",
+      "hash": "575b5da321420a46",
+      "answers": {},
       "python": []
     }
   },

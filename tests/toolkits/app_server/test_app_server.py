@@ -162,3 +162,33 @@ class Security(unittest.TestCase):
         for bad in ("../x", "/etc/passwd", "out/passwd"):
             with self.assertRaises(Outside):
                 inside(folder, bad)
+
+
+class InAppData(unittest.TestCase):
+    """2.0: an app that opens its own data is started with no context, and the old hand-me-a-folder way still works but says it is deprecated."""
+
+    def serve(self, make_app, argv):
+        import warnings
+        from unittest import mock
+        from server.toolkits import app_server
+        seen = []
+        with mock.patch("uvicorn.run", lambda app, **k: seen.append(app)), warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            app_server.serve(make_app, 8123, argv=argv)
+        return seen[0], caught
+
+    def test_make_app_may_take_no_context_and_nothing_is_deprecated_then(self):
+        old = os.environ.pop(CONTEXT_ENV, None)
+        try:
+            app, caught = self.serve(lambda: create("In App"), [])
+            self.assertIsNone(app.state.context)
+            self.assertFalse([w for w in caught if issubclass(w.category, DeprecationWarning) and "deprecated" in str(w.message)])
+        finally:
+            if old:
+                os.environ[CONTEXT_ENV] = old
+
+    def test_a_handed_context_still_works_and_is_deprecated(self):
+        got = []
+        app, caught = self.serve(lambda context: (got.append(context), create("Old", context))[1], ["--context", "/somewhere/ctx"])
+        self.assertEqual(got, [Path("/somewhere/ctx")])
+        self.assertTrue([w for w in caught if issubclass(w.category, DeprecationWarning) and "deprecated" in str(w.message)])

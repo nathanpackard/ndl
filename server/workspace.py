@@ -387,7 +387,7 @@ def results_folder():
     all there is then)."""
     if "results" not in os.environ.get("BUGALUG_FOLDERS", "").split(","):
         return None
-    from server.toolkits.contexts.folder_client import Folder
+    from server.toolkits.folders import Folder
     return Folder("results")
 
 
