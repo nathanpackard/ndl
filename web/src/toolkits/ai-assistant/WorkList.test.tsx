@@ -7,18 +7,18 @@ import { assistantClient } from "./client";
 import { ordered, WorkList } from "./WorkList";
 
 afterEach(cleanup);
-const job = (id: string, more = {}) => ({ id, kind: "agent", what: "Chef", state: "running", seconds: 75, ...more });
+const job = (id: string, more: Record<string, unknown> = {}) => ({ id, kind: "agent", what: "Chef", state: "running", seconds: 75, ...more });
 
 describe("WorkList", () => {
   it("lists the person's work with helpers under their turn and cancels a turn", async () => {
-    let jobs = [job("t1"), job("h1", { what: "Helper: editor", parent: "t1" }), job("w1", { what: "Waiting", state: "waiting" })];
+    let jobs: Record<string, unknown>[] = [job("t1"), job("h1", { what: "Helper: editor", parent: "t1" }), job("w1", { what: "Waiting", state: "waiting" })];
     const server = fakeServer({
       "GET /api/assistant/work": () => ({ jobs, busy: false }),
       "POST /api/assistant/work/{job}/cancel": () => { jobs = jobs.filter((j) => j.id !== "t1" && j.parent !== "t1"); return { ok: true, message: "" }; },
     });
     render(<WorkList api={assistantClient()} />);
     expect(await screen.findByText(/Helper: editor/)).toBeTruthy();
-    expect(screen.getByText(/working 1m 15s/)).toBeTruthy();
+    expect(screen.getAllByText(/working 1m 15s/).length).toBe(2);
     expect(screen.getAllByRole("button", { name: /Cancel/ })).toHaveLength(2);        // (a helper is cancelled with its turn, not on its own)
     await userEvent.click(screen.getByRole("button", { name: "Cancel Chef" }));
     expect(server.calls("POST /api/assistant/work/{job}/cancel")[0].params.job).toBe("t1");

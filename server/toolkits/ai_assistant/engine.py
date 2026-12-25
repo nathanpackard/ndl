@@ -520,7 +520,7 @@ class Conversation:
         if self.carry:  # the person wrote first: no need to carry on by itself
             self.carry.cancel()
             self.carry = None
-        self.job = await jobs.start((self.assistant.name or "Assistant")[:40])
+        self.job = await self.start_job((self.assistant.name or "Assistant")[:40])
         watcher = asyncio.get_running_loop().create_task(self._watch_job(self.job)) if self.job else None
         outcome = "done"
         try:
@@ -544,6 +544,10 @@ class Conversation:
             self.mark("idle")
             self._maybe_carry_on()
             self._maybe_next()
+
+    async def start_job(self, what, parent=None):
+        """Register this work with the scheduler (jobs.py: the app's way, through the gateway). A host that runs the conversation itself says it its own way."""
+        return await jobs.start(what, parent=parent)
 
     async def _watch_job(self, job):
         """While the turn runs, say so to the scheduler now and then; when it says the job was cancelled (by the person in the host's panel, the app's
@@ -906,7 +910,7 @@ class Conversation:
         if not agent:
             return "There's no helper with that name."
         said = []
-        child = await jobs.start(f"Helper: {agent['name']}"[:40], parent=self.job) if self.job else None
+        child = await self.start_job(f"Helper: {agent['name']}"[:40], parent=self.job) if self.job else None
         outcome = "done"
 
         def heard(kind, data):
@@ -958,7 +962,7 @@ class Conversation:
             if TaskStartedMessage and isinstance(msg, TaskStartedMessage):
                 pending.add(msg.task_id)
                 if self.job and len(self.helpers) < 8:
-                    helper = await jobs.start(f"Helper: {msg.description or 'an agent'}"[:40], parent=self.job)
+                    helper = await self.start_job(f"Helper: {msg.description or 'an agent'}"[:40], parent=self.job)
                     if helper:
                         self.helpers[msg.task_id] = helper
                 self.emit({"type": "tool", "text": f"working in the background: {msg.description or 'an agent'}", "sub": True})

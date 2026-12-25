@@ -44,7 +44,7 @@ class Media(unittest.TestCase):
         patch = mock.patch.object(limits, "answers", return_value=answers)
         patch.start()
         self.addCleanup(patch.stop)
-        return TestClient(make_app(None, media=host))
+        return TestClient(make_app(media=host))
 
     def test_the_app_declares_only_pictures_and_no_voices(self):
         answers = json.loads((ROOT / "bugalug.json").read_text())["toolkits"]["media-studio"]["answers"]
@@ -92,7 +92,7 @@ class WhoMayMakePictures(unittest.TestCase):
 
     def ask(self, entry):
         with mock.patch("server.app.access.can", return_value={"can": {"media": entry}}):
-            return TestClient(make_app(None, media=Host())).get("/api/media-access").json()
+            return TestClient(make_app(media=Host())).get("/api/media-access").json()
 
     def test_allowed(self):
         self.assertEqual(self.ask({"allowed": True, "why": ""}), {"allowed": True, "why": ""})
@@ -101,6 +101,6 @@ class WhoMayMakePictures(unittest.TestCase):
         self.assertEqual(self.ask({"allowed": False, "why": "Sign in to make pictures."}), {"allowed": False, "why": "Sign in to make pictures."})
 
     def test_a_host_that_cannot_be_asked_means_no(self):
-        got = TestClient(make_app(None, media=Host())).get("/api/media-access").json()   # (no gateway here: access reports everything closed)
+        got = TestClient(make_app(media=Host())).get("/api/media-access").json()   # (no gateway here: access reports everything closed)
         self.assertFalse(got["allowed"])
         self.assertTrue(got["why"])

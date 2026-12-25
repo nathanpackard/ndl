@@ -19,7 +19,7 @@ from tests import current_data
 
 class Volume(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(make_app(None))
+        self.client = TestClient(make_app())
 
     def step(self, **body):
         return self.client.post("/api/volume/step", json=body)
@@ -48,7 +48,7 @@ class Portal(unittest.TestCase):
     """Opening files, running ndl's functions, and taking the result away."""
 
     def setUp(self):
-        self.client = TestClient(make_app(None))
+        self.client = TestClient(make_app())
 
     def run_step(self, **body):
         reply = self.client.post("/api/volume/step", json=body)
@@ -204,7 +204,7 @@ class Code(unittest.TestCase):
     """Python the person applies: it works on the volume, and can reach nothing else."""
 
     def setUp(self):
-        self.client = TestClient(make_app(None))
+        self.client = TestClient(make_app())
 
     def run_code(self, code):
         return self.client.post("/api/volume/step", json={"op": "python", "title": "test", "code": code})
@@ -389,7 +389,7 @@ class Bindings(unittest.TestCase):
             n.gaussian_blur(image.astype(np.int64), 1)
 
     def test_a_color_volume_is_filtered_channel_by_channel(self):
-        client = TestClient(make_app(None))
+        client = TestClient(make_app())
         reply = client.post("/api/volume/step", json={"op": "python", "title": "red",
                             "code": "result = np.zeros((9, 9, 3), np.uint8)\nresult[..., 0] = 200"})
         if sandbox.missing():
@@ -400,12 +400,12 @@ class Bindings(unittest.TestCase):
         self.assertEqual(set(data[-3:]), {200, 0})
 
     def test_the_options_are_served(self):
-        reply = TestClient(make_app(None)).get("/api/volume/options").json()
+        reply = TestClient(make_app()).get("/api/volume/options").json()
         self.assertIn("Visualize", [g["title"] for g in reply["groups"]])
         self.assertTrue(reply["viewer"])
 
     def test_filters_run_from_the_app(self):
-        client = TestClient(make_app(None))
+        client = TestClient(make_app())
         client.post("/api/volume/step", json={"op": "sphere", "size": 24, "noise": 40})
         for body in ({"op": "gaussian_blur", "sigma": 1}, {"op": "median_filter", "radius": 1},
                      {"op": "threshold", "value": 115}):

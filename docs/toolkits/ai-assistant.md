@@ -156,7 +156,8 @@ conversation and when the provider changes, then tiny, always naming where the t
 
 Nothing to wire. A turn is registered with Bugalug's one scheduler as a running `agent` job and each helper as a child of it (`server/jobs.py`:
 `start`, `report`, `finish`, `mine`, `cancel`, over `/host/jobs`); the host keeps the list, the limits and who may see or cancel what. Never keep
-a list of running work of your own, and never call the host's job routes by hand: use `jobs`.
+a list of running work of your own, and never call the host's job routes by hand: use `jobs`. The panel shows the person's own running work with Cancel
+(`WorkList`, 2.53); an app's own long work registers with `jobs.register(what, kind="app")` (2.55), reports with `report_now(status, percent)` (a `cancelled` answer means stop the work) and ends with `finish_now(state)`, and appears there; so an app needs no job list or cancel button of its own. Keep the job's `id` and `token` with the work (`jobs.resume` after a restart).
 
 ## Models and privacy
 

@@ -13,7 +13,7 @@ from server.assistant import API, editable, make_assistant
 
 class App(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(make_app(None))
+        self.client = TestClient(make_app())
 
     def test_the_page_and_its_scripts_are_served(self):
         page = self.client.get("/")

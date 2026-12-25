@@ -1,4 +1,4 @@
-"""Run the app: python -m server --port 8801 [--context PATH]"""
+"""Run the app: python -m server --port 8801"""
 
 import subprocess
 
@@ -33,4 +33,4 @@ def current_page():
 
 
 page = current_page()
-serve(lambda context: make_app(context, page), port=8801)
+serve(lambda: make_app(page), port=8801)

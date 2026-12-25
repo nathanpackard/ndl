@@ -47,6 +47,22 @@ def call(path, body=None, timeout=5):
         return json.load(r)
 
 
+def unload_all(base=None):
+    """Ask this computer's model server to let go of every model it has loaded (they load again when next asked for), so a media job has the card to
+    itself. Not a model call: no text is generated. Returns the names it asked about; best effort ([] when the server isn't there). The one place
+    the core reaches the server's unload; media asks here while it is running a job the scheduler has admitted."""
+    base = (base or server()).rstrip("/")
+    headers = {"Content-Type": "application/json", **agent.gateway_headers(base)}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(base + "/api/ps", None, headers), timeout=5) as r:
+            loaded = [m["name"] for m in json.loads(r.read()).get("models", [])]
+        for name in loaded:
+            urllib.request.urlopen(urllib.request.Request(base + "/api/generate", json.dumps({"model": name, "keep_alive": 0}).encode(), headers), timeout=30).read()
+        return loaded
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
 _listed = {"at": 0.0, "from": None, "models": []}
 _tools = {}  # name → can it call tools (a coding assistant is nothing without them)
 _abilities = {}  # name → what /api/show says it can do: {"tools", "vision", "long", ...}

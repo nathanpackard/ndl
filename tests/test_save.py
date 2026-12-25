@@ -40,7 +40,7 @@ class FakeFolder:
 
 class Saving(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(make_app(None))
+        self.client = TestClient(make_app())
         self.folder = FakeFolder()
         export = mock.patch.object(workspace.Workspace, "export", lambda self, kind: b"data-" + kind.encode())
         export.start()

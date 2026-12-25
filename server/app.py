@@ -34,11 +34,11 @@ class MediaAccess(BaseModel):
     why: str
 
 
-def make_app(context, page=PLAIN_PAGE, media=None):
-    app = create("ndl", context, web_dist=page)
+def make_app(page=PLAIN_PAGE, media=None):
+    app = create("ndl", web_dist=page)
     for name, path in SCRIPTS.items():
         app.get(f"/api/{name}", include_in_schema=False)(script_route(path))
-    app.include_router(router(make_assistant(context)))
+    app.include_router(router(make_assistant(None)))
     workspace = Workspace()
     app.include_router(volume_router(workspace))
     app.include_router(images_router(workspace))

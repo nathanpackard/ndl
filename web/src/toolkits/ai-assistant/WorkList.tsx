@@ -1,6 +1,6 @@
 // The person's own running work in this app, from the host's one scheduler: the assistant's turns and helpers, and the app's own jobs.
 // Compact (one line a job, helpers indented under their turn) and a 44px Cancel on a phone. Nothing is shown when nothing is running.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { assistantClient } from "./client";
 import type { components } from "./schema";
 
@@ -22,10 +22,12 @@ export function ordered(jobs: Item[]): { job: Item; child: boolean }[] {
 export function WorkList({ api, busy }: { api: Api; busy?: boolean }) {
   const [jobs, setJobs] = useState<Item[]>([]);
   const [error, setError] = useState("");
+  const client = useRef(api);          // (a page may make its client afresh each time it draws: that must not restart the polling)
+  client.current = api;
   const load = useCallback(async () => {
-    const { data } = await api.GET("/api/assistant/work");
-    if (data) setJobs(data.jobs);
-  }, [api]);
+    const { data } = await client.current.GET("/api/assistant/work");
+    if (data) setJobs(Array.isArray(data.jobs) ? data.jobs : []);
+  }, []);
   useEffect(() => {
     let stop = false, timer: ReturnType<typeof setTimeout>;
     const tick = async () => {
@@ -48,7 +50,7 @@ export function WorkList({ api, busy }: { api: Api; busy?: boolean }) {
           {!child && (
             <button className="ai-job-cancel" aria-label={`Cancel ${job.what || job.kind}`}
               onClick={async () => {
-                const { data } = await api.POST("/api/assistant/work/{job}/cancel", { params: { path: { job: job.id } } });
+                const { data } = await client.current.POST("/api/assistant/work/{job}/cancel", { params: { path: { job: job.id } } });
                 setError(data?.ok === false ? data.message : "");
                 await load();
               }}>

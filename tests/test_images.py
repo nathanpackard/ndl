@@ -19,7 +19,7 @@ def npy(a):
 
 class Images(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(make_app(None))
+        self.client = TestClient(make_app())
 
     def listing(self):
         return self.client.get("/api/images").json()
@@ -139,7 +139,7 @@ class Images(unittest.TestCase):
 @unittest.skipIf(sandbox.missing() or engine.ndl is None, "needs the sandbox and ndl's bindings")
 class WithTheSandbox(unittest.TestCase):
     def setUp(self):
-        self.client = TestClient(make_app(None))
+        self.client = TestClient(make_app())
 
     def load(self, name, body, **query):
         reply = self.client.post("/api/volume/load", params={"name": name, **query}, content=body)

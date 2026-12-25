@@ -11,7 +11,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from server.toolkits.app_server import CONTEXT_ENV, Outside, context_from, create, inside, limits
+from server.toolkits.app_server import Outside, create, inside, limits
 
 
 class AppServer(unittest.TestCase):
@@ -21,7 +21,7 @@ class AppServer(unittest.TestCase):
         (self.dist / "index.html").write_text('<script src="/assets/main-abc123.js"></script>')
         (self.dist / "assets" / "main-abc123.js").write_text("console.log(1)")
         (self.dist / "favicon.svg").write_text("<svg/>")
-        self.app = create("Test App", Path("/data/ctx"), web_dist=self.dist)
+        self.app = create("Test App", web_dist=self.dist)
 
         @self.app.get("/api/hello")
         def hello() -> dict:
@@ -31,7 +31,7 @@ class AppServer(unittest.TestCase):
 
     def test_health(self):
         r = self.client.get("/api/health")
-        self.assertEqual(r.json(), {"ok": True, "app": "Test App", "context": "/data/ctx"})
+        self.assertEqual(r.json(), {"ok": True, "app": "Test App"})
 
     def test_the_page_is_always_sent_in_full(self):
         # A browser holding a newer copy asks "modified since?" / "still this one?"; an undone change
@@ -59,23 +59,10 @@ class AppServer(unittest.TestCase):
         self.assertNotIn("root:", self.client.get("/..%2F..%2Fetc%2Fpasswd").text)
 
     def test_not_built_yet_says_so(self):
-        client = TestClient(create("Bare", None, web_dist=Path(tempfile.mkdtemp())))
+        client = TestClient(create("Bare", web_dist=Path(tempfile.mkdtemp())))
         r = client.get("/")
         self.assertEqual(r.status_code, 503)
         self.assertIn("setup.sh", r.text)
-        self.assertIsNone(client.get("/api/health").json()["context"])
-
-    def test_the_context_comes_only_from_bugalug(self):
-        old = os.environ.pop(CONTEXT_ENV, None)
-        try:
-            self.assertIsNone(context_from(None))
-            os.environ[CONTEXT_ENV] = "/somewhere/ctx"
-            self.assertEqual(context_from(None), Path("/somewhere/ctx"))
-            self.assertEqual(context_from("/given"), Path("/given"))  # the argument wins
-        finally:
-            os.environ.pop(CONTEXT_ENV, None)
-            if old is not None:
-                os.environ[CONTEXT_ENV] = old
 
     def test_the_api_is_described(self):
         spec = self.client.get("/openapi.json").json()
@@ -165,7 +152,7 @@ class Security(unittest.TestCase):
 
 
 class InAppData(unittest.TestCase):
-    """2.0: an app that opens its own data is started with no context, and the old hand-me-a-folder way still works but says it is deprecated."""
+    """3.0: an app is started with no context and opens its own data; the hand-me-a-folder way is gone."""
 
     def serve(self, make_app, argv):
         import warnings
@@ -177,18 +164,16 @@ class InAppData(unittest.TestCase):
             app_server.serve(make_app, 8123, argv=argv)
         return seen[0], caught
 
-    def test_make_app_may_take_no_context_and_nothing_is_deprecated_then(self):
-        old = os.environ.pop(CONTEXT_ENV, None)
-        try:
-            app, caught = self.serve(lambda: create("In App"), [])
-            self.assertIsNone(app.state.context)
-            self.assertFalse([w for w in caught if issubclass(w.category, DeprecationWarning) and "deprecated" in str(w.message)])
-        finally:
-            if old:
-                os.environ[CONTEXT_ENV] = old
+    def test_make_app_takes_no_context_and_nothing_is_handed(self):
+        app, caught = self.serve(lambda: create("In App"), [])
+        self.assertFalse(hasattr(app.state, "context"))
+        self.assertFalse([w for w in caught if issubclass(w.category, DeprecationWarning) and "context" in str(w.message)])
 
-    def test_a_handed_context_still_works_and_is_deprecated(self):
-        got = []
-        app, caught = self.serve(lambda context: (got.append(context), create("Old", context))[1], ["--context", "/somewhere/ctx"])
-        self.assertEqual(got, [Path("/somewhere/ctx")])
-        self.assertTrue([w for w in caught if issubclass(w.category, DeprecationWarning) and "deprecated" in str(w.message)])
+    def test_the_old_hand_me_a_folder_way_is_gone(self):
+        import inspect
+        from server.toolkits import app_server
+        for gone in ("context_from", "CONTEXT_ENV"):
+            self.assertFalse(hasattr(app_server, gone), gone)
+        self.assertNotIn("context", inspect.signature(create).parameters)
+        with self.assertRaises(SystemExit):          # argparse refuses --context
+            self.serve(lambda: create("Old"), ["--context", "/somewhere/ctx"])

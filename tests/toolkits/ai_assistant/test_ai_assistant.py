@@ -2249,3 +2249,36 @@ class FilesInTheDataSpace(unittest.TestCase):
         a = Allowance(lambda: self.Reached("p", "spent.jsonl"), 5.0)
         a.add("me", 1.5)
         self.assertEqual(round(a.spent("me"), 2), 1.5)
+
+
+class UnloadingModels(unittest.TestCase):
+    def test_unload_all_asks_the_server_to_let_go_of_what_is_loaded_and_says_which(self):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from server.toolkits.ai_assistant import ollama as ollama_mod
+        asked = []
+
+        class Server(BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = json.dumps({"models": [{"name": "big:1"}, {"name": "small:2"}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                asked.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+            def log_message(self, *a):
+                pass
+        srv = HTTPServer(("127.0.0.1", 0), Server)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.assertEqual(ollama_mod.unload_all(f"http://127.0.0.1:{srv.server_port}"), ["big:1", "small:2"])
+        self.assertEqual(asked, [{"model": "big:1", "keep_alive": 0}, {"model": "small:2", "keep_alive": 0}])
+        self.assertEqual(ollama_mod.unload_all("http://127.0.0.1:1"), [])
