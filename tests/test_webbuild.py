@@ -67,7 +67,7 @@ class Building(unittest.TestCase):
 
     def test_a_half_finished_install_is_not_taken_as_complete(self):
         (self.web / "package.json").write_text('{"devDependencies":{"vitest":"1"}}')
-        self.assertEqual(self.build(), (True, ["install", "run"]))  # vite is there, vitest isn't
+        self.assertEqual(self.build(vite_after_install=True), (True, ["install", "run"]))  # vite is there, vitest isn't: it starts afresh
 
     def test_a_built_page_with_the_packages_gone_installs_them_again(self):
         self.build()
