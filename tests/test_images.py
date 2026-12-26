@@ -147,7 +147,9 @@ class WithTheSandbox(unittest.TestCase):
         volume[2, 3, 4] = (255, 0, 0)
         info = self.load("robot 3d.npy", npy(volume))
         self.assertEqual((info["shape"], info["color"]), ([5, 6, 8, 3], True))
-        self.assertEqual(current_data(self.client)[2, 3, 4].tolist(), [255, 0, 0])
+        sent = current_data(self.client)
+        self.assertEqual(sent[:4], b"NDLV")
+        self.assertEqual(np.frombuffer(sent[-volume.size:], np.uint8).reshape(volume.shape).tolist(), volume.tolist())  # the same memory order (depth slowest, colour fastest): no conversion needed
 
     def load(self, name, body, **query):
         reply = self.client.post("/api/volume/load", params={"name": name, **query}, content=body)
