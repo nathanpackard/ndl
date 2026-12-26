@@ -12,3 +12,4 @@ The app's frame and look. A pinned copy: never edit it; Bugalug upgrades it.
   into the app, and don't define again what it already has (`.btn`, `.link`, `.card`, `.row`, `.muted`).
 - `<Tabs tabs=[{id,label,title?,badge?,badgeFull?,needsYou?}] value=… onChange=… label=…>` for any row of tabs (its own look and keyboard keys: Arrow/Home/End);
   don't style tabs yourself. (Bugalug's plain pages use `tabs.js`/`tabs.css`, the same classes.)
+- Settings screens: build them from `<SettingsPage>` / `<SettingsSection title who canChange why>`; show an allowance with `<Meter>`, what the app keeps with `<KeepsCard>`. They only show what the app's own typed API returned. `canChange={false}` is a courtesy: the server must refuse the change itself, never rely on the component.

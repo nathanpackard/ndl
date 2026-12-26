@@ -8,3 +8,4 @@ export { Dock, type Pane } from "./Dock";
 export { Docked } from "./Docked";
 export { Home, type HomeItem, type HomeProps } from "./Home";
 export { Tabs, type TabItem } from "./Tabs";
+export { SettingsPage, SettingsSection, WhoBadge, Meter, KeepsCard, sizeWords, type Who, type SettingsSectionProps, type MeterProps, type KeepsRow } from "./Settings";
