@@ -32,14 +32,6 @@ class Images(unittest.TestCase):
     def ids(self):
         return [i["id"] for i in self.listing()["images"]]
 
-    def test_a_3d_picture_from_the_media_service_opens_as_a_colour_volume(self):
-        # media-studio's image-volume result: uint8 (depth, height, width, 3), axis 0 depth: ndl's own colour-volume convention, so it opens as it is
-        volume = np.zeros((5, 6, 8, 3), np.uint8)
-        volume[2, 3, 4] = (255, 0, 0)
-        info = self.load("robot 3d.npy", npy(volume))
-        self.assertEqual((info["shape"], info["color"]), ([5, 6, 8, 3], True))
-        self.assertEqual(current_data(self.client)[2, 3, 4].tolist(), [255, 0, 0])
-
     def test_it_starts_with_one_image_which_is_current(self):
         got = self.listing()
         self.assertEqual(len(got["images"]), 1)
@@ -148,6 +140,14 @@ class Images(unittest.TestCase):
 class WithTheSandbox(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(make_app())
+
+    def test_a_3d_picture_from_the_media_service_opens_as_a_colour_volume(self):
+        # media-studio's image-volume result: uint8 (depth, height, width, 3), axis 0 depth: ndl's own colour-volume convention, so it opens as it is
+        volume = np.zeros((5, 6, 8, 3), np.uint8)
+        volume[2, 3, 4] = (255, 0, 0)
+        info = self.load("robot 3d.npy", npy(volume))
+        self.assertEqual((info["shape"], info["color"]), ([5, 6, 8, 3], True))
+        self.assertEqual(current_data(self.client)[2, 3, 4].tolist(), [255, 0, 0])
 
     def load(self, name, body, **query):
         reply = self.client.post("/api/volume/load", params={"name": name, **query}, content=body)
