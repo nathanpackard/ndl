@@ -11,4 +11,5 @@ export { Tabs, type TabItem } from "./Tabs";
 export { Nav, type Place } from "./Nav";
 export { RailNav, type RailItem, type RailNavProps } from "./RailNav";
 export { SideColumn, type SideColumnProps } from "./SideColumn";
-export { SettingsPage, SettingsSection, WhoBadge, Meter, KeepsCard, sizeWords, type Who, type SettingsSectionProps, type MeterProps, type KeepsRow } from "./Settings";
+export { amount, leftWords, unitOf, UNITS, UNIT_SUFFIX, NO_RESET_LINE, type Unit, type LineWindow } from "./units";
+export { SettingsPage, SettingsSection, WhoBadge, Meter, KeepsCard, sizeWords, resetWords, NO_RESET, type Who, type SettingsSectionProps, type MeterProps, type MeterWindow, type KeepsRow } from "./Settings";

@@ -610,6 +610,12 @@ export function AccountPane({ api, onChanged }: { api: Api; onChanged?: () => vo
   return (
     <div className="ai-banner ai-pane ai-account" aria-label="AI account">
       {account.summary && <p>{account.summary}</p>}
+      {(account.used_today ?? []).length > 0 && (
+        <div className="ai-used" role="group" aria-label={account.used_today_heading || "Used today"}>
+          <span className="ai-muted ai-small">{account.used_today_heading || "Used today"}</span>
+          {(account.used_today ?? []).map((u) => <div key={u.label} className="ai-used-row"><span>{u.label}</span><span className="ai-muted">{u.text}</span></div>)}
+        </div>
+      )}
       {(account.meters ?? []).map((m) => (
         <label key={m.label} className="ai-meter">
           <span className="ai-row"><span>{m.label}</span><span className="ai-muted">{m.percent}% used</span></span>
@@ -667,7 +673,7 @@ function Account({ info }: { info: Overview }) {
   return (
     <div className="ai-banner ai-pane" aria-label="AI account">
       <p>{from.length ? `${info.name} can use models from: ${from.join(", ")}.` : "No AI is connected yet."}</p>
-      {info.allowance && <p className="ai-muted ai-small">Used today: ${info.allowance.spent.toFixed(2)} of ${info.allowance.limit.toFixed(2)}.</p>}
+      {info.allowance && <p className="ai-muted ai-small">Used {info.allowance.period}: ${info.allowance.spent.toFixed(2)} of ${info.allowance.limit.toFixed(2)} ({info.allowance.reset}).</p>}
       <p><a href={info.account_url ?? ""} target="_blank" rel="noopener">Manage in Bugalug ↗</a></p>
       <p className="ai-muted ai-small">Keys and local models are set up once, in Bugalug, for all your apps.</p>
     </div>

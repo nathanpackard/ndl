@@ -2,7 +2,7 @@
 
     from server.toolkits.app_server import me
 
-    me.usage()      # {"level": "member", "plan": {"id", "name", "trial", "trial_until"} or None, "resources": [{"resource", "label", "unit", "limit", "per", "used", "left"}]}
+    me.usage()      # {"level": "member", "plan": {"id", "name", "trial", "trial_until"} or None, "resources": [{"resource", "label", "unit", "limit", "per", "used", "left", "period", "resets_at", "reset", "no_reset", "words"}]}
     me.keeps()      # {"rows": [{"key", "label", "kind", "items", "bytes", "complete", "note"}], "more": 0}
 
 The host answers for the CURRENT caller only (this request's ticket, and `caller.set_user(...)` for someone signed in to the app): a request has no
@@ -51,7 +51,7 @@ def _ask(op, base=None, timeout=15, opener=None, user=None):
 
 
 def usage(**kw):
-    """This person's own allowance, used and left this month per resource, and their plan. Raises `Unavailable`."""
+    """This person's own allowance, used and left per resource, each with its period and when it resets (the host's words), and their plan. Raises `Unavailable`."""
     out = _ask("usage", **kw)
     if not isinstance(out.get("resources"), list):
         raise Unavailable("Bugalug's answer wasn't understood.")

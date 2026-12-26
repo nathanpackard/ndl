@@ -1,6 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { KeepsCard, Meter, SettingsPage, SettingsSection, WhoBadge, sizeWords } from "./index";
+import table from "./amount-table.json";
+import { amount, KeepsCard, Meter, SettingsPage, SettingsSection, WhoBadge, sizeWords } from "./index";
 
 afterEach(cleanup);
 
@@ -37,10 +38,28 @@ describe("settings pieces", () => {
   });
 
   it("shows what is left of an allowance in words, and a missing limit as such", () => {
-    const { rerender } = render(<Meter label="AI" used={30} limit={120} per="this month" />);
-    expect(screen.getByText("90 left of 120 this month")).toBeTruthy();
-    rerender(<Meter label="AI" used={30} limit={null} />);
-    expect(screen.getByText("30 used, no limit set")).toBeTruthy();
+    const { rerender } = render(<Meter label="AI" used={30} limit={120} period="this month" resetsAt={1769904000} reset="resets 1 February" />);
+    expect(screen.getByText("90 of 120 left this month, resets 1 February.")).toBeTruthy();
+    rerender(<Meter label="AI" used={30} limit={null} period="this month" resetsAt={1769904000} reset="resets 1 February" />);
+    expect(screen.getByText("No limit set. 30 used this month, resets 1 February.")).toBeTruthy();
+  });
+
+  it("says when it resets, or that it never does: a level has no reset", () => {
+    const { rerender } = render(<Meter label="Saved" used={5} limit={10} period="kept" noReset />);
+    expect(screen.getByText("5 of 10 left. No reset: it's how much you keep.")).toBeTruthy();
+    rerender(<Meter label="AI" used={1} limit={10} period="today" resetsAt={null} />);
+    expect(screen.getByText("9 of 10 left today, resets with your next use.")).toBeTruthy();
+  });
+
+  it("a keeps card says it has no reset", () => {
+    render(<KeepsCard rows={[{ label: "Books", bytes: 10 }]} />);
+    expect(screen.getByText("No reset: it's how much you keep.")).toBeTruthy();
+  });
+
+  it("a meter must say its period and reset, or that it has none (a type error otherwise)", () => {
+    // @ts-expect-error neither a reset nor an explicit no-reset
+    const bad = <Meter label="x" used={1} limit={2} period="today" />;
+    expect(bad).toBeTruthy();
   });
 
   it("sizes in plain words and never guesses", () => {
@@ -48,6 +67,15 @@ describe("settings pieces", () => {
     expect(sizeWords(5 * 1024 * 1024)).toBe("5 MB");
     expect(sizeWords(null)).toBe("unknown");
     expect(sizeWords(2048, false)).toBe("at least 2 KB");
+  });
+
+  it("says amounts in a person's own units, the same as Python (one table)", () => {
+    for (const [n, unit, words] of table as [number, string, string][]) expect(amount(n, unit)).toBe(words);
+  });
+
+  it("shows a meter in its unit", () => {
+    render(<Meter label="AI" used={0} limit={2400} unit="credits" period="this month" resetsAt={1769904000} reset="resets 1 February" />);
+    expect(screen.getByText("$24.00 of $24.00 left this month, resets 1 February.")).toBeTruthy();
   });
 
   it("lists what the app keeps", () => {

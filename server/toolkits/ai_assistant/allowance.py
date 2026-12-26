@@ -35,8 +35,11 @@ class Allowance:
     def view(self, person, now=None):
         now = now or time.time()
         mine = [l for l in self._lines() if l.get("person") == person and l.get("time", 0) > now - DAY]
-        return {"spent": round(sum(l.get("usd", 0) for l in mine), 6), "limit": self.daily_usd,
-                "resets_at": (min(l["time"] for l in mine) + DAY) if mine else None}
+        at = (min(l["time"] for l in mine) + DAY) if mine else None
+        # (the same words the host's bugalug/periods.py uses for a rolling window; a toolkit cannot import the platform)
+        reset = "nothing used yet in this window" if at is None else "the oldest use stops counting at " + time.strftime("%H:%M", time.localtime(at))
+        return {"spent": round(sum(l.get("usd", 0) for l in mine), 6), "limit": self.daily_usd, "resets_at": at,
+                "period": "in the last 24 hours", "reset": reset, "no_reset": False}
 
     def blocked(self, person, now=None):
         return self.spent(person, now) >= self.daily_usd

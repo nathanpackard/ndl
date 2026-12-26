@@ -21,9 +21,9 @@
   ],
   "toolkits": {
     "app-server": {
-      "version": "3.1.0",
+      "version": "3.3.0",
       "scope": "builtin",
-      "hash": "774347b94a4eb271",
+      "hash": "5c642e669e1565dd",
       "answers": {},
       "python": [
         "fastapi",
@@ -32,16 +32,16 @@
       ]
     },
     "app-shell": {
-      "version": "1.4.2",
+      "version": "2.1.0",
       "scope": "builtin",
-      "hash": "47fcf79861dc65a2",
+      "hash": "3ff8746519167587",
       "answers": {},
       "python": []
     },
     "ai-assistant": {
-      "version": "2.57.0",
+      "version": "2.59.0",
       "scope": "builtin",
-      "hash": "4a4b8f134b36b831",
+      "hash": "3ed3ab6be3e82bf4",
       "answers": {
         "name": "Assistant",
         "models": [

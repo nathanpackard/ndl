@@ -2,6 +2,7 @@
 // what to show as props (the app fetches it from its own typed API) and never decides who may do what. The host and the app's
 // server enforce that; a control left out or disabled here is a courtesy, never the rule (docs/shared-settings-design.md).
 import { type ReactNode, useId } from "react";
+import { amount, leftWords, NO_RESET_LINE, type Unit } from "./units";
 import "./settings.css";
 
 /** Who may change a thing. "owner" owns the data it is about; "creator" made the app; "member" is anyone signed in. */
@@ -66,23 +67,38 @@ export function SettingsPage({ title = "Settings", children }: { title?: string;
   );
 }
 
-export interface MeterProps {
+/** Every meter says what period it counts over and when it resets (the host's words: `period`, `resets_at`, `reset`, `no_reset` of `/api/me/usage`),
+ *  or says outright that it never resets (a level, like what you keep). A meter without one or the other does not compile. */
+export type MeterWindow =
+  | { period: string; resetsAt: number | null; reset?: string; noReset?: false }
+  | { period: string; resetsAt?: null; reset?: string; noReset: true };
+
+export interface MeterBase {
   label: string;
   used: number;
   /** null: no limit set */
   limit: number | null;
-  /** how a number is shown ("3 MB", "120 credits"); default the plain number */
-  format?: (n: number) => string;
-  /** e.g. "this month" */
-  per?: string;
+  /** what the numbers count: shown in a person's own units ("1.2 GB", "27 min", "$24.00", "186"); the host's `unit` of `/api/me/usage` */
+  unit?: Unit;
+}
+export type MeterProps = MeterBase & MeterWindow;
+
+export const NO_RESET = "no reset: it is how much you keep";
+
+/** The reset in words: the host's own (`reset`), else the moment it resets, else that it never does. */
+export function resetWords({ resetsAt, reset, noReset }: { resetsAt?: number | null; reset?: string; noReset?: boolean }): string {
+  if (reset) return reset;
+  if (noReset) return NO_RESET;
+  return resetsAt ? `resets ${new Date(resetsAt * 1000).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}` : "resets with your next use";
 }
 
-/** What is used and what is left of an allowance. Never alarming colour alone: the words say it. */
-export function Meter({ label, used, limit, format = String, per }: MeterProps) {
+/** What is used and what is left of an allowance, with its period and reset: "186 of 200 left this month, resets 1 January." Never alarming colour alone: the words say it. */
+export function Meter({ label, used, limit, unit = "count", period, resetsAt, reset, noReset }: MeterProps) {
   const has = limit !== null && limit > 0;
   const share = has ? Math.min(1, used / (limit as number)) : 0;
-  const left = has ? Math.max(0, (limit as number) - used) : null;
-  const words = limit === null ? `${format(used)} used, no limit set` : `${format(left as number)} left of ${format(limit)}${per ? ` ${per}` : ""}`;
+  const left = limit !== null ? Math.max(0, limit - used) : null;
+  const window = noReset ? { noReset: true as const, reset: resetWords({ reset, noReset }) } : { noReset: false as const, words: `${period}, ${resetWords({ resetsAt, reset })}` };
+  const words = leftWords(left, limit, window, unit, used);
   return (
     <div className="set-meter">
       <span>{label}</span>
@@ -104,17 +120,14 @@ export interface KeepsRow {
 
 export function sizeWords(bytes: number | null, complete = true): string {
   if (bytes === null) return "unknown";
-  const units = ["bytes", "KB", "MB", "GB", "TB"];
-  let n = bytes, i = 0;
-  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-  const text = i === 0 ? `${n} bytes` : `${n >= 10 ? Math.round(n) : Math.round(n * 10) / 10} ${units[i]}`;
+  const text = amount(bytes, "bytes");
   return complete ? text : `at least ${text}`;
 }
 
 /** "What this app keeps": each thing and how much room it takes. */
 export function KeepsCard({ rows, title = "What this app keeps", room }: { rows: KeepsRow[]; title?: string; room?: string }) {
   return (
-    <SettingsSection title={title} intro={room}>
+    <SettingsSection title={title} intro={`${room ? `${room} ` : ""}${NO_RESET_LINE}`}>
       <ul className="set-keeps">
         {rows.map((r) => (
           <li key={r.label}>

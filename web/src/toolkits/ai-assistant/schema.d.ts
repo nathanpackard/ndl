@@ -551,6 +551,16 @@ export interface components {
     schemas: {
         /** Account */
         Account: {
+            /**
+             * Used Today
+             * @description what was USED today, one row per source (not a limit)
+             */
+            used_today?: components["schemas"]["AccountUsed"][];
+            /**
+             * Used Today Heading
+             * @default
+             */
+            used_today_heading: string;
             /** @description the models on this computer */
             local?: components["schemas"]["AccountLocal"] | null;
             /**
@@ -629,9 +639,32 @@ export interface components {
             percent: number;
             /**
              * Note
+             * @description the period and when it resets together, in plain words
              * @default
              */
             note: string;
+            /**
+             * Period
+             * @description what the percentage counts over: this week, in this 5-hour window
+             * @default
+             */
+            period: string;
+            /**
+             * Resets At
+             * @description epoch seconds the window resets (None before first use)
+             */
+            resets_at?: number | null;
+            /**
+             * Reset
+             * @description when it resets, in plain words: resets Monday, resets in 3 hours
+             * @default
+             */
+            reset: string;
+            /**
+             * No Reset
+             * @default false
+             */
+            no_reset: boolean;
         };
         /** AccountOption */
         AccountOption: {
@@ -669,6 +702,13 @@ export interface components {
              * @description none: a tick box, value "on" or ""
              */
             options?: components["schemas"]["AccountOption"][];
+        };
+        /** AccountUsed */
+        AccountUsed: {
+            /** Label */
+            label: string;
+            /** Text */
+            text: string;
         };
         /** AiSettings */
         AiSettings: {
@@ -1164,8 +1204,28 @@ export interface components {
              * @description dollars allowed in a day
              */
             limit: number;
-            /** Resets At */
+            /**
+             * Resets At
+             * @description when the oldest use stops counting (a rolling window: room comes back bit by bit)
+             */
             resets_at: number | null;
+            /**
+             * Period
+             * @description what the numbers count over, in plain words
+             * @default in the last 24 hours
+             */
+            period: string;
+            /**
+             * Reset
+             * @description when room comes back, in plain words
+             * @default
+             */
+            reset: string;
+            /**
+             * No Reset
+             * @default false
+             */
+            no_reset: boolean;
         };
         /** Model */
         Model: {

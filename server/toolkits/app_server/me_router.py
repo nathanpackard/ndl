@@ -19,11 +19,17 @@ class _Reply(BaseModel):
 class MeMeter(_Reply):
     resource: str
     label: str
-    unit: str
+    unit: str                         # what the numbers count: "bytes", "seconds", "credits" (one cent each) or "count"; the app-shell Meter says them in a person's own units
     limit: float | None
     per: str | None
     used: float
     left: float | None
+    period: str                       # plain words: "today", "this month", "kept" (a level, like storage)
+    resets_at: float | None           # epoch seconds it next resets; None when it never does
+    reset: str                        # "resets 1 January", "no reset: it is how much you keep"
+    no_reset: bool                    # a level, not a count over time
+    words: str                        # period and reset together: "this month, resets 1 January"
+    line: str = ""                    # the whole line in the host's words: "Emails: 186 of 200 left this month, resets 1 January."
 
 
 class MePlan(_Reply):

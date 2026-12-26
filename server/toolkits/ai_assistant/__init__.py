@@ -199,7 +199,10 @@ class Team(Reply):
 class Meter(Reply):
     spent: float = Field(description="dollars used in the last day")
     limit: float = Field(description="dollars allowed in a day")
-    resets_at: Optional[float] = None
+    resets_at: Optional[float] = Field(None, description="when the oldest use stops counting (a rolling window: room comes back bit by bit)")
+    period: str = Field("in the last 24 hours", description="what the numbers count over, in plain words")
+    reset: str = Field("", description="when room comes back, in plain words")
+    no_reset: bool = False
 
 
 class AiSettings(Reply):
@@ -351,7 +354,11 @@ class AccountKey(BaseModel):
 class AccountMeter(BaseModel):
     label: str
     percent: int
-    note: str = ""
+    note: str = Field("", description="the period and when it resets together, in plain words")
+    period: str = Field("", description="what the percentage counts over: this week, in this 5-hour window")
+    resets_at: Optional[float] = Field(None, description="epoch seconds the window resets (None before first use)")
+    reset: str = Field("", description="when it resets, in plain words: resets Monday, resets in 3 hours")
+    no_reset: bool = False
 
 
 class AccountOption(BaseModel):
@@ -374,7 +381,14 @@ class AccountLocal(BaseModel):
     link: str = ""
 
 
+class AccountUsed(BaseModel):
+    label: str
+    text: str
+
+
 class Account(BaseModel):
+    used_today: list[AccountUsed] = Field(default_factory=list, description="what was USED today, one row per source (not a limit)")
+    used_today_heading: str = ""
     local: Optional[AccountLocal] = Field(None, description="the models on this computer")
     summary: str = ""
     keys: list[AccountKey] = Field(default_factory=list)

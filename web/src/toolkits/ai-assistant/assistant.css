@@ -221,3 +221,5 @@
 .ai-job-what { flex: 1 1 10em; min-width: 0; overflow-wrap: anywhere; }
 .ai-job-status { display: block; }
 @media (pointer: coarse), (max-width: 640px) { .ai-panel button.ai-job-cancel { min-height: 44px; min-width: 44px; } }
+.ai-account .ai-used { display: flex; flex-direction: column; gap: 2px; }
+.ai-account .ai-used-row { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; }

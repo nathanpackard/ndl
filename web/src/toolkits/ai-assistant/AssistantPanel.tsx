@@ -419,7 +419,7 @@ export function AssistantPanel({ conversation, mode, onConversation, onEdited, p
       {limit && limit.state !== "ok" && (
         <p className={`ai-banner ai-${limit.state}`} role="status">
           {limit.state === "warning" ? "⚠ " : "⏸ "}{limit.message}
-          {limit.resets_at ? ` Resets at ${new Date(limit.resets_at * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.` : ""}
+          {limit.resets_at ? ` Resets ${new Date(limit.resets_at * 1000).toLocaleString([], limit.resets_at * 1000 - Date.now() > 20 * 3600 * 1000 ? { weekday: "long", hour: "numeric", minute: "2-digit" } : { hour: "numeric", minute: "2-digit" })}.` : ""}
           {limit.state === "limited" ? ` ${name} is paused until then.` : ""}
         </p>
       )}

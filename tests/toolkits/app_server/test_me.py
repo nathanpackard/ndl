@@ -10,7 +10,9 @@ from fastapi.testclient import TestClient
 from server.toolkits.app_server import caller, me
 from server.toolkits.app_server.me_router import me_router
 
-USAGE = {"level": "member", "plan": None, "resources": [{"resource": "email", "label": "Email", "unit": "messages", "limit": 50, "per": "month", "used": 3, "left": 47}]}
+USAGE = {"level": "member", "plan": None, "resources": [{"resource": "email", "label": "Emails", "unit": "count", "limit": 50, "per": "month", "used": 3, "left": 47,
+                                                                                                                                  "period": "this month", "resets_at": 1769904000.0, "reset": "resets 1 February", "no_reset": False, "words": "this month, resets 1 February",
+                                                                                                                                  "line": "Emails: 47 of 50 left this month, resets 1 February."}]}
 KEEPS = {"rows": [{"key": "folder:docs", "label": "docs", "kind": "folder", "items": 2, "bytes": 1024, "complete": True, "note": ""}], "more": 0}
 
 
