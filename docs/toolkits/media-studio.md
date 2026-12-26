@@ -30,7 +30,7 @@ A film-making app puts its own screens (story, shots, review) around this and as
 Kinds: `image`, `image-edit`, `video`, `animate`, `continue`, `assemble`, `music`, `speech`, `foley`. Which models exist is whatever the host
 computer has: read `GET /api/media` (each model's limits, the files it takes, and whether it needs a prompt), never assume one.
 Files are artifacts named by id: uploads, and every finished job's result (the job's id). A later job takes them in `inputs`, so a long film is
-made of pieces that never pass through the app. Putting clips together (`assemble`: `join`, `trim`, `frame`, `mix`) takes numbers and ids only.
+made of pieces that never pass through the app. Putting clips together (`assemble`: `join`, `trim`, `frame`, `frames`, `probe`, `mix`) takes numbers and ids only. `probe` makes a small JSON file (kind `data`: seconds, fps, frames, has_audio, width, height); `frames` takes `at`, 1 to 8 seconds, and makes one PNG for each: the job's `outputs` are their ids in order.
 
 ## Speech, words and copied voices
 

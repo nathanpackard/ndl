@@ -24,6 +24,12 @@ describe("settings pieces", () => {
     expect(screen.getByRole("heading", { name: "Settings" })).toBeTruthy();
   });
 
+  it("is not a main landmark of its own (the shell has one; main inside main is invalid)", () => {
+    const { container } = render(<SettingsPage><p>x</p></SettingsPage>);
+    expect(container.querySelector("main")).toBeNull();
+    expect(container.querySelector(".set-page")).toBeTruthy();
+  });
+
   it("leaves controls on for someone who may, and shows the status", () => {
     render(<SettingsSection title="Name" who="owner" status="Saved."><button>Rename</button></SettingsSection>);
     expect(screen.getByRole("button", { name: "Rename" }).matches(":disabled")).toBe(false);

@@ -51,6 +51,12 @@ Messaging: `access.may_send("text")` / `access.may_send("email")` return `{"allo
 and show `why` when not allowed. It fails closed (unknown kind, host unreachable, anything but `allowed: true` is "no"); sending itself still goes through the
 messaging toolkit, which the host enforces.
 
+## The person's own numbers (3.1)
+
+For a Settings page, never read the host's files or ledger: `app.include_router(me_router(dependencies=[Depends(sign_in.person)]))` (from `.toolkits.app_server.me_router`)
+gives `GET /api/me/usage` (their allowance, used and left this month, plan and trial end) and `GET /api/me/keeps` (counts and sizes of their own items). The host
+answers for the person in front of the app only; the page shows them with `Meter` and `KeepsCard` from app-shell. A refusal ("Sign in ...") is shown as the host said it.
+
 ## Python versions and context
 
 Supported: Python 3.13 and 3.14 (tested on 3.14.4; the code is standard-library plus pinned fastapi/uvicorn and uses nothing version-specific). The

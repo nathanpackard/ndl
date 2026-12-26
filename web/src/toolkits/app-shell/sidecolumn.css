@@ -1,0 +1,33 @@
+/* app-shell toolkit: the left column (SideColumn / Nav in React, sidecolumn.js on Bugalug's plain pages; both make these classes). A Menu tab and an assistant tab in the
+   ai-assistant panel's look (tabs.css), collapsible; on a phone a bottom bar opens it as a sheet. Colours are the page's variables (--panel or --surface, --line, --ink, --muted,
+   --accent). 44px targets; nothing scrolls sideways. --app-side-base lifts the phone bar above a page's own bottom bar (default 0). */
+.app-side { display: flex; flex-direction: column; min-height: 0; min-width: 0; z-index: 30; background: var(--panel, var(--surface, var(--bg))); border: 1px solid var(--line); border-radius: 10px; color: var(--ink); }
+.app-side[hidden], .app-side-pane[hidden] { display: none; }
+.app-side-head { display: flex; align-items: flex-end; gap: 6px; padding: 0 10px 0 6px; }
+.app-side-head .app-tabs { flex: 1; border-bottom: 0; }
+.app-side-hide, .app-side-toggle, .app-side-bar .btn { min-height: 44px; min-width: 44px; }
+.app-side-hide { margin-bottom: 4px; }
+.app-side-toggle { margin-left: auto; }
+.app-side-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overflow-wrap: anywhere; }
+.app-nav { display: flex; flex-direction: column; gap: 4px; padding: 10px; }
+.app-nav a { display: flex; align-items: center; min-height: 44px; padding: 6px 12px; border-radius: 8px; border: 1px solid transparent; color: var(--ink); text-decoration: none; }
+.app-nav a:hover, .app-nav a[aria-current="page"] { border-color: var(--line); background: var(--bg); }
+.app-nav a[aria-current="page"] { border-color: var(--accent); font-weight: 600; }
+.app-nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (min-width: 701px) {
+  .app-side-bar { display: none; }
+  /* a plain page (sidecolumn.js sets the class on body): the header across the top, the column on the left, everything else on the right */
+  body.app-side-docked { display: grid; grid-template-columns: 360px minmax(0, 1fr); align-items: start; }
+  body.app-side-docked > * { grid-column: 2; min-width: 0; }
+  body.app-side-docked > header { grid-column: 1 / -1; }
+  body.app-side-docked > .app-side { grid-column: 1; grid-row: 2 / span 50; position: sticky; top: 0; height: calc(100vh - 54px); border-radius: 0; border-width: 0 1px 0 0; }
+}
+@media (max-width: 700px) {
+  body.app-side-col { --app-side-base: 0px; padding-bottom: calc(var(--app-side-base) + 52px); overflow-x: hidden; }
+  body.app-side-col:has(.app-tabs-bottom) { --app-side-base: 68px; padding-bottom: 120px; }   /* a page's own bottom bar of areas: the column's bar sits above it */
+  .app-side-toggle { display: none; }
+  .app-side-bar { position: fixed; left: 0; right: 0; bottom: var(--app-side-base, 0px); z-index: 30; display: flex; background: var(--panel, var(--surface, var(--bg))); border-top: 1px solid var(--line); }
+  .app-side-bar .btn { flex: 1 1 0; border-radius: 0; border-width: 0 1px 0 0; }
+  .app-side-bar .btn[aria-expanded="true"] { color: var(--accent); font-weight: 600; }
+  .app-side { position: fixed; left: 0; right: 0; width: auto; bottom: calc(var(--app-side-base, 0px) + 44px); max-height: calc(100vh - var(--app-side-base, 0px) - 44px - 8px); height: 70vh; border-radius: 10px 10px 0 0; }
+}

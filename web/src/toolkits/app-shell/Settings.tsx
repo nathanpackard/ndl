@@ -56,13 +56,13 @@ export function SettingsSection({ title, intro, who, canChange = true, why, stat
   );
 }
 
-/** The page around the sections. */
+/** The page around the sections. A div, not <main>: the app shell already supplies the one main landmark. */
 export function SettingsPage({ title = "Settings", children }: { title?: string; children?: ReactNode }) {
   return (
-    <main className="set-page">
+    <div className="set-page">
       <h1>{title}</h1>
       {children}
-    </main>
+    </div>
   );
 }
 

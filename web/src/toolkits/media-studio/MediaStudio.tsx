@@ -20,7 +20,7 @@ const said = (error: unknown): string => {
 /** A file shown the way it plays: a picture, a video or a sound. Streams from the app's own files route. */
 export function Preview({ id, kind, label }: { id: string; kind: string; label?: string }) {
   if (kind === "video") return <video className="ms-preview" src={fileUrl(id)} controls preload="metadata" aria-label={label ?? "video"} />;
-  if (kind === "text") return <a className="ms-preview" href={fileUrl(id)} target="_blank" rel="noreferrer">{label ?? "Read it"}</a>;
+  if (kind === "text" || kind === "data") return <a className="ms-preview" href={fileUrl(id)} target="_blank" rel="noreferrer">{label ?? "Read it"}</a>;
   if (kind === "audio") return <audio className="ms-preview" src={fileUrl(id)} controls preload="metadata" aria-label={label ?? "sound"} />;
   return <img className="ms-preview" src={fileUrl(id)} alt={label ?? "picture"} loading="lazy" />;
 }

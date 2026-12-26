@@ -59,6 +59,7 @@ class Job(Reply):
     seconds: float = 0
     has_result: bool = False
     parts: int = Field(0, description="pieces of the result finished so far (a spoken sentence each), to play while the rest is made")
+    outputs: list[str] = Field(default_factory=list, description="a job that makes several files (`frames`): their ids in order, each a file of its own, the job's own first")
 
 
 class Jobs(Reply):

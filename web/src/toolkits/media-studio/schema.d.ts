@@ -284,6 +284,11 @@ export interface components {
              * @default 0
              */
             parts: number;
+            /**
+             * Outputs
+             * @description a job that makes several files (`frames`): their ids in order, each a file of its own, the job's own first
+             */
+            outputs: string[];
         };
         /** Jobs */
         Jobs: {
