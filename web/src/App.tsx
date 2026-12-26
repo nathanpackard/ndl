@@ -290,6 +290,12 @@ export function App() {
     setDialog({ kind: "script" });
   }, []);
 
+  const startMakingImage = async (wish: Wish) => {
+    setError("");
+    const job = await startMaking(wish);
+    setMaking({ job, wish });
+  };
+
   // What the assistant may propose: ndl's operations, plus the picture-making jobs (read fresh each time, like the media menu)
   const currentImage = images.find((i) => i.id === current);
   const actions = [
@@ -329,11 +335,6 @@ export function App() {
     setOverview(null);
     setDialog({ kind: "media", media: kind });
     readOverview().then(setOverview); // what the host has, read each time
-  };
-  const startMakingImage = async (wish: Wish) => {
-    setError("");
-    const job = await startMaking(wish);
-    setMaking({ job, wish });
   };
   const stopMaking = async () => {
     if (!making) return;
