@@ -5,9 +5,9 @@ charge of every change.
 
     assistant = Assistant(
         "recipe-box",
-        workdir=lambda: app.state.context,
-        records=Records(lambda: app.state.context / ".bugalug/state/conversations"),
-        policy=FilesPolicy(root=lambda: app.state.context, editable=lambda rel, mode: rel.startswith("recipes/")),
+        workdir=lambda: opened_folder(),
+        records=Records(lambda: opened_folder() / ".bugalug/state/conversations"),
+        policy=FilesPolicy(root=lambda: opened_folder(), editable=lambda rel, mode: rel.startswith("recipes/")),
         prompt=lambda conv: "You help the person keep their recipes. …",
         name="Chef",
     )
@@ -466,7 +466,7 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
     def account_url() -> Optional[str]:
         # Keys are typed on Bugalug's own page, never on the app's.
         host = urlsplit(os.environ.get("BUGALUG_CODING_URL") or "")
-        return f"{host.scheme}://{host.netloc}/#keys" if host.netloc else None
+        return f"{host.scheme}://{host.netloc}/me#ai" if host.netloc else None
 
     def settings_view(a: Assistant) -> AiSettings:
         if not a.settings:

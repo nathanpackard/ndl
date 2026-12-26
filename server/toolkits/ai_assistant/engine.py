@@ -1,8 +1,8 @@
 """The assistant engine: conversations with an AI that works on the user's context, through the
 Claude Agent SDK, with the person in charge of every change.
 
-    assistant = Assistant("recipe-box", workdir=lambda: app.state.context, records=lambda: ctx / ".bugalug/state/conversations",
-                          policy=FilesPolicy(root=lambda: app.state.context, ...), prompt=lambda conv: "...")
+    assistant = Assistant("recipe-box", workdir=lambda: opened_folder(), records=lambda: ctx / ".bugalug/state/conversations",
+                          policy=FilesPolicy(root=lambda: opened_folder(), ...), prompt=lambda conv: "...")
 
   - A conversation streams what the assistant says and does as events (text, tool, permission, refused,
     edited, undo, limit, error, done), each recorded with its turn so the panel can be restored.

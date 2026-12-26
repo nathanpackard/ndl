@@ -522,11 +522,11 @@ describe("AssistantPanel", () => {
   });
 
   it("shows status in an app and sends the person to Bugalug: keys are never typed into an app", async () => {
-    fakeServer({ "GET /api/assistant": () => ({ ...overview(), account_url: "http://bugalug.test/#keys" }) });
+    fakeServer({ "GET /api/assistant": () => ({ ...overview(), account_url: "http://bugalug.test/me#ai" }) });
     render(<AssistantPanel />);
     await userEvent.click(await screen.findByRole("button", { name: "Settings" }));
     await userEvent.click(screen.getByRole("tab", { name: "Account" }));
-    expect(screen.getByRole("link", { name: /Manage in Bugalug/ }).getAttribute("href")).toBe("http://bugalug.test/#keys");
+    expect(screen.getByRole("link", { name: /Manage in Bugalug/ }).getAttribute("href")).toBe("http://bugalug.test/me#ai");
     expect(screen.queryByLabelText(/ key$/)).toBeNull();
   });
 

@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { AppShell, Home } from "./index";
+import { AppShell, Home, Tabs } from "./index";
 
 afterEach(() => {
   cleanup();
@@ -39,5 +39,22 @@ describe("app-shell", () => {
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "boat" } });
     expect(screen.queryByText("The kite")).toBeNull();
     expect(screen.getByText("The boat")).toBeTruthy();
+  });
+});
+
+describe("Tabs", () => {
+  it("is a tablist with a selected tab, a badge, and Arrow/Home/End keys", () => {
+    const seen: string[] = [];
+    render(<Tabs label="Parts" value="b" onChange={(id) => seen.push(id)} tabs={[{ id: "a", label: "One" }, { id: "b", label: "Two", badge: 2, badgeFull: "2 waiting" }, { id: "c", label: "Three" }]} />);
+    expect(screen.getByRole("tablist", { name: "Parts" })).toBeTruthy();
+    const two = screen.getByRole("tab", { name: /Two/ });
+    expect(two.getAttribute("aria-selected")).toBe("true");
+    expect(two.getAttribute("tabindex")).toBe("0");
+    expect(screen.getByRole("tab", { name: "One" }).getAttribute("tabindex")).toBe("-1");
+    expect(screen.getByText(/2 waiting/)).toBeTruthy();
+    fireEvent.keyDown(two, { key: "ArrowRight" });
+    fireEvent.keyDown(two, { key: "Home" });
+    fireEvent.keyDown(two, { key: "End" });
+    expect(seen).toEqual(["c", "a", "c"]);
   });
 });

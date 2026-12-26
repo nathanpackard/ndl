@@ -10,3 +10,5 @@ The app's frame and look. A pinned copy: never edit it; Bugalug upgrades it.
 - **To change the look,** set the variables (`--accent`, `--bg`, `--surface`, `--ink`, `--line`, `--serif`…)
   or restyle a class in the app's own stylesheet: it always wins over the toolkit's. Don't copy the theme
   into the app, and don't define again what it already has (`.btn`, `.link`, `.card`, `.row`, `.muted`).
+- `<Tabs tabs=[{id,label,title?,badge?,badgeFull?,needsYou?}] value=… onChange=… label=…>` for any row of tabs (its own look and keyboard keys: Arrow/Home/End);
+  don't style tabs yourself. (Bugalug's plain pages use `tabs.js`/`tabs.css`, the same classes.)

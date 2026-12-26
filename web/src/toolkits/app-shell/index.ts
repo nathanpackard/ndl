@@ -7,3 +7,4 @@ export { AppShell, type ShellProps } from "./AppShell";
 export { Dock, type Pane } from "./Dock";
 export { Docked } from "./Docked";
 export { Home, type HomeItem, type HomeProps } from "./Home";
+export { Tabs, type TabItem } from "./Tabs";

@@ -32,16 +32,16 @@
       ]
     },
     "app-shell": {
-      "version": "1.0.0",
+      "version": "1.1.0",
       "scope": "builtin",
-      "hash": "6587282aee006131",
+      "hash": "5e4ac6300a378d57",
       "answers": {},
       "python": []
     },
     "ai-assistant": {
-      "version": "2.56.0",
+      "version": "2.56.1",
       "scope": "builtin",
-      "hash": "ae1c61b3f09d4296",
+      "hash": "1e309c8ed6921e00",
       "answers": {
         "name": "Assistant",
         "models": [
