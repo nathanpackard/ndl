@@ -6,7 +6,7 @@ import "./theme.css";
 export function Docked({ panes, storageKey, initial, children }: { panes: Pane[]; storageKey?: string; initial?: string; children: ReactNode }) {
   return (
     <div className="shell-docked">
-      <div>{children}</div>
+      <div className="shell-page">{children}</div>
       <aside className="shell-side">
         <Dock panes={panes} storageKey={storageKey} initial={initial} />
       </aside>

@@ -289,6 +289,13 @@ export interface components {
              * @description a job that makes several files (`frames`): their ids in order, each a file of its own, the job's own first
              */
             outputs: string[];
+            /**
+             * Info
+             * @description facts about the result to show: a volume's `shape` (depth, height, width, 3) and the `bytes` it takes
+             */
+            info?: {
+                [key: string]: unknown;
+            };
         };
         /** Jobs */
         Jobs: {

@@ -5,7 +5,7 @@ import { fileUrl, type Job, type MediaFile, type Model, type Overview, type Save
 import "./media.css";
 
 const KIND_NAMES: Record<string, string> = {
-  image: "A picture", "image-edit": "Change a picture", video: "A video from words", animate: "Bring a picture to life",
+  image: "A picture", "image-edit": "Change a picture", "image-depth": "A depth map of a picture", "image-volume": "A 3D volume from a picture", video: "A video from words", animate: "Bring a picture to life",
   continue: "Carry on a clip", assemble: "Put clips together", music: "Music", speech: "Speech", transcribe: "Words from speech", foley: "Sound for a clip",
 };
 const SETTING_NAMES: Record<string, string> = {
@@ -20,7 +20,7 @@ const said = (error: unknown): string => {
 /** A file shown the way it plays: a picture, a video or a sound. Streams from the app's own files route. */
 export function Preview({ id, kind, label }: { id: string; kind: string; label?: string }) {
   if (kind === "video") return <video className="ms-preview" src={fileUrl(id)} controls preload="metadata" aria-label={label ?? "video"} />;
-  if (kind === "text" || kind === "data") return <a className="ms-preview" href={fileUrl(id)} target="_blank" rel="noreferrer">{label ?? "Read it"}</a>;
+  if (kind === "text" || kind === "data" || kind === "volume") return <a className="ms-preview" href={fileUrl(id)} target="_blank" rel="noreferrer">{label ?? "Read it"}</a>;
   if (kind === "audio") return <audio className="ms-preview" src={fileUrl(id)} controls preload="metadata" aria-label={label ?? "sound"} />;
   return <img className="ms-preview" src={fileUrl(id)} alt={label ?? "picture"} loading="lazy" />;
 }

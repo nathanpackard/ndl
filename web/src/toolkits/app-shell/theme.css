@@ -36,15 +36,21 @@
   .card img, .card video { width: 100%; border-radius: 4px; }
 
   /* the top bar and the page under it */
-  .shell-bar { display: flex; align-items: center; gap: 12px; min-height: 47px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+  .shell-bar { display: flex; align-items: center; gap: 12px; min-height: 47px; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
   .shell-brand { font: 1.2rem var(--serif); }
   .shell-back { text-decoration: none; white-space: nowrap; font-size: .95rem; }
   .shell-back:hover { text-decoration: underline; }
   .shell-title { font-size: 1.15rem; margin: 0; }
-  .shell-actions { display: flex; gap: 8px; margin-left: auto; align-items: center; }
+  .shell-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; min-width: 0; gap: 8px; margin-left: auto; align-items: center; }
+  .shell-actions a { white-space: nowrap; }
+  .shell-actions .si-chip > .btn { max-width: 60vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .shell-error { margin: .6rem 1rem; color: var(--bad); }
   .shell-main { max-width: 1200px; margin: 0 auto; padding: 0 1rem 4rem; }
   .shell-main.wide { max-width: 1600px; }
+  /* with panels: the strip belongs to the window's right edge, so the page column is centred inside, not the whole */
+  .shell-main.has-dock, .shell-main:has(> .shell-docked) { max-width: none; margin: 0; padding: 0 0 4rem 1rem; }
+  .shell-docked > .shell-page { width: 100%; max-width: 1200px; min-width: 0; margin: 0 auto; }
+  .shell-main.wide .shell-docked > .shell-page { max-width: 1600px; }
 
   /* the page beside its panels: a panel is the height of the window, so what's inside it scrolls on its own */
   .shell-docked { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1rem; align-items: start; }

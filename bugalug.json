@@ -32,9 +32,9 @@
       ]
     },
     "app-shell": {
-      "version": "2.1.0",
+      "version": "2.2.0",
       "scope": "builtin",
-      "hash": "3ff8746519167587",
+      "hash": "b8817690f7db538e",
       "answers": {},
       "python": []
     },
@@ -78,9 +78,9 @@
       }
     },
     "media-studio": {
-      "version": "1.7.0",
+      "version": "1.8.0",
       "scope": "builtin",
-      "hash": "349cc4d2a6e242d6",
+      "hash": "2de3b6b45999c1d7",
       "answers": {
         "kinds": [
           "pictures",

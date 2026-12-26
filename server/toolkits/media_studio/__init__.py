@@ -24,7 +24,7 @@ VERSION = "1.4.1"
 MOST_UPLOAD = 8 * 1024 * 1024        # what the host takes in one upload (it checks again)
 KINDS = {                            # the creator's words → the kinds of job the host knows
     "pictures": ("image",), "changes to a picture": ("image-edit",), "video": ("video", "animate", "continue"),
-    "putting clips together": ("assemble",), "sound": ("music", "speech", "foley"), "words from speech": ("transcribe",),
+    "putting clips together": ("assemble",), "depth and 3D from a picture": ("image-depth", "image-volume"), "sound": ("music", "speech", "foley"), "words from speech": ("transcribe",),
 }
 USER_CAN = {"bring in their own pictures and sound": "upload", "stop a job": "stop", "delete what has been made": "delete"}
 
@@ -60,6 +60,7 @@ class Job(Reply):
     has_result: bool = False
     parts: int = Field(0, description="pieces of the result finished so far (a spoken sentence each), to play while the rest is made")
     outputs: list[str] = Field(default_factory=list, description="a job that makes several files (`frames`): their ids in order, each a file of its own, the job's own first")
+    info: dict[str, Any] = Field(default_factory=dict, description="facts about the result to show: a volume's `shape` (depth, height, width, 3) and the `bytes` it takes")
 
 
 class Jobs(Reply):

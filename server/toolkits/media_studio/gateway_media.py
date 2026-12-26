@@ -84,6 +84,13 @@ class GatewayMedia:
         except (Unavailable, ValueError):
             return []
 
+    def unavailable(self):
+        """Models the host has registered but can't run yet, each with `reason` (what is missing and how to add it)."""
+        try:
+            return self._json("GET", "/models").get("unavailable", [])
+        except (Unavailable, ValueError):
+            return []
+
     def submit(self, request):
         return self._json("POST", "/jobs", request)
 

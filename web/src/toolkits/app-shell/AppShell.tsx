@@ -48,7 +48,7 @@ export function AppShell({ brand, back, title, actions, error, onDismiss, panes,
         </p>
       )}
       {panes?.length ? (
-        <main className={`shell-main${wide ? " wide" : ""}`}>
+        <main className={`shell-main has-dock${wide ? " wide" : ""}`}>
           <Docked panes={panes} storageKey={dockKey} initial={dockInitial}>
             {children}
           </Docked>

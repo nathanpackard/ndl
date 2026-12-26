@@ -34,6 +34,19 @@ describe("app-shell", () => {
     expect(screen.queryByRole("region", { name: "Assistant panel" })).toBeNull();
   });
 
+  it("puts the panel strip outside the centred page column, at the window's edge", () => {
+    const { container } = render(
+      <AppShell brand="x" panes={[{ id: "a", label: "Assistant", icon: "A", content: <p>talk</p> }]}>
+        page
+      </AppShell>,
+    );
+    const main = container.querySelector("main")!;
+    expect(main.classList.contains("has-dock")).toBe(true);
+    const page = container.querySelector(".shell-docked > .shell-page")!;
+    expect(page.textContent).toBe("page");
+    expect(page.contains(container.querySelector(".shell-rail"))).toBe(false);
+  });
+
   it("lists what there is and finds it by name", () => {
     render(<Home title="My films" items={[{ id: "1", title: "The kite", href: "#/1", image: null }, { id: "2", title: "The boat", href: "#/2" }]} />);
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "boat" } });

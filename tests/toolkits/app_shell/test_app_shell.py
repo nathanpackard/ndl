@@ -16,6 +16,14 @@ class Look(unittest.TestCase):
     def test_the_app_can_override_it(self):
         self.assertIn("@layer shell {", THEME.read_text(encoding="utf-8"))
 
+    def test_the_panel_strip_is_at_the_windows_edge_and_the_bar_wraps(self):
+        css = THEME.read_text(encoding="utf-8")
+        self.assertRegex(css, r"\.shell-main\.has-dock, \.shell-main:has\(> \.shell-docked\) \{ max-width: none;")      # the strip is not inside the centred column
+        self.assertRegex(css, r"\.shell-docked > \.shell-page \{[^}]*max-width: 1200px")
+        self.assertRegex(css, r"\.shell-bar \{[^}]*flex-wrap: wrap")
+        self.assertRegex(css, r"\.shell-actions \{[^}]*flex-wrap: wrap")
+        self.assertRegex(css, r"\.shell-actions \.si-chip > \.btn \{[^}]*text-overflow: ellipsis")
+
 
 if __name__ == "__main__":
     unittest.main()
