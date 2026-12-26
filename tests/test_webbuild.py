@@ -65,6 +65,10 @@ class Building(unittest.TestCase):
     def test_missing_vite_installs(self):
         self.assertEqual(self.build(vite_installed=False, vite_after_install=True), (True, ["install", "run"]))
 
+    def test_a_half_finished_install_is_not_taken_as_complete(self):
+        (self.web / "package.json").write_text('{"devDependencies":{"vitest":"1"}}')
+        self.assertEqual(self.build(), (True, ["install", "run"]))  # vite is there, vitest isn't
+
     def test_a_package_that_cant_be_fetched_doesnt_stop_the_build(self):
         self.build()
         (self.web / "package.json").write_text('{"a":2}')
