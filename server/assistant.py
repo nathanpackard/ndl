@@ -10,7 +10,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from server import engine, sandbox
+from server import codecheck, engine, sandbox
 from server.toolkits.ai_assistant import Assistant, FilesPolicy, Records, Settings, on_folder
 from server.toolkits.ai_assistant.engine import FEATURES
 from server.toolkits.ai_assistant.hooks import Verdict
@@ -58,7 +58,7 @@ To make or change anything the fixed operations can't, write Python and propose 
 It runs in a sandbox with no files and no network, for at most 60 seconds. Already defined:
 - np: NumPy.
 - volume: the volume on screen, in its own type (uint8, int16, uint16, int32, float32 or float64).
-- reference: the second image the person chose in a dialog (another open image), or None.
+- reference: the second image, named in the action's "second" value (another open image), or None.
 - ndl: ndl's C++ image processing and visualization through pybind11, listed below. ndl is None if it couldn't
   be built. Use these rather than writing your own in NumPy. There are no file functions and no matplotlib:
   a picture is shown by assigning it to `result`.
@@ -70,7 +70,7 @@ For color, make the LAST axis 3 (red, green, blue): (height, width, 3) or (depth
 # a program that needs the second image, as the assistant should propose it (tests run it with NumPy alone)
 EXAMPLE_TWO = """\
 if reference is None:
-    print("No second image chosen: choose it in the second image box above the editor, then Run.")
+    print("No second image: name one in the action's second value.")
     result = volume
 else:
     a = volume.astype(np.float64)
@@ -96,9 +96,12 @@ result = np.clip(volume.astype(np.float64) / (volume.max() or 1) * 255, 0, 255).
 """
 
 
-def block(title, code):
+def block(title, code, second=None):
     """The action block as it is written in a reply (the code is one JSON string, lines joined by \\n)."""
-    return "```action\n" + json.dumps({"do": "python", "title": title, "code": code}) + "\n```"
+    action = {"do": "python", "title": title, "code": code}
+    if second:
+        action["second"] = second
+    return "```action\n" + json.dumps(action) + "\n```"
 
 
 RULES = f"""
@@ -107,21 +110,28 @@ Rules for code, with no exceptions:
 - Code the person should run is ALWAYS proposed as an action block (below), never put in the prose of your reply
   and never in a ```python block: a ```python block in prose has no Apply button, so nothing happens and the person is
   left with nothing. Code in prose is only for explaining C++.
-- The only images in code are `volume` (the image on screen) and `reference` (the second image the person chose).
+- The only images in code are `volume` (the image on screen) and `reference` (the second image, named in "second").
   There is no ndl.load, no file access, no image names or paths in code: the sandbox has no files and `ndl` has only
   the functions listed below, nothing else. If you aren't sure a function exists, write the same in NumPy.
 - A request about two images ("convolve the two images", "subtract one from the other", "blend") needs `reference`.
-  The person chooses it, not you: say in a sentence that they pick the second image in the "second image" box above
-  the editor that opens when they press Apply (it lists the other open images), then press Run. Start the code with
-  a check that `reference` is not None, printing that to choose it, as in the example. Never invent a second image.
-  If the two images can't be combined as asked (a 3D volume with a 2D picture), say so instead of forcing it.
-- What Apply does for a python action: the code opens in the script editor to be read; the person presses Run
-  there. The `result` then REPLACES the image on screen (Undo brings the old one back). For a new image that keeps the
-  original, they first use Image ▸ "Duplicate this image" (the copy becomes the one you work on), or you tell them
-  to Undo afterwards. Say which when it matters.
+  Name the second image in the action's "second" value: its name exactly as the side panel's Images list shows it
+  (the open images are in what you are told about the screen). If you can't tell which one is meant, leave "second"
+  out: Apply then shows a small picker of the other open images. Never invent a name. Start the code with a check
+  that `reference` is not None, as in the example. If the two images can't be combined as asked (a 3D volume with a
+  2D picture), say so instead of forcing it; a mismatch of axes is a plain error.
+- `np` (NumPy) and `ndl` are ALREADY defined: do not write `import numpy` or `import ndl`. Use only the real ndl
+  functions listed below, with their real arguments (border is "clamp", "wrap" or "reflect"), define every name you use,
+  and assign the new image to `result`. A program with an undefined name, an ndl function that doesn't exist or no
+  `result` is checked before the person sees it and sent back to you to correct.
+- Don't say in your words which image `reference` is: it is whatever "second" names, or the person picks.
+- What Apply does for a python action: it runs the program AT ONCE in the sandbox (the person has read the code on
+  the card first; no editor opens). The `result` then REPLACES the image on screen (Undo brings the old one back),
+  and what the program prints, or its error, comes back to you. For a new image that keeps the original, they first
+  use Image ▸ "Duplicate this image" (the copy becomes the one you work on), or you tell them to Undo afterwards.
+  Say which when it matters. Say "press Apply to run it", not that an editor opens.
 
-A program that needs the second image (here a convolution; the editor's second image box fills `reference`):
-{block("convolve with the second image", EXAMPLE_TWO)}
+A program that needs the second image (here a convolution; "second" names the other open image and fills `reference`):
+{block("convolve with the second image", EXAMPLE_TWO, "kernel.png")}
 
 "Make that into a new image" (or any further change of the same result) is another action block with the whole
 program, not a description:
@@ -131,6 +141,26 @@ program, not a description:
 def function_names():
     """The functions of the Python `ndl` module the assistant may use: the bindings' own groups, or [] if not built."""
     return [n for names in engine.ndl.groups.values() for n in names] if engine.ndl is not None else []
+
+
+def problems_in(code):
+    """What is certain to go wrong in a program before it runs: undefined names, ndl functions that don't exist, bad borders, no `result`."""
+    return codecheck.check(code, function_names(), engine.ndl is not None)
+
+
+def actions_in(text):
+    """The programs the reply proposes: (title, code) for each python action block that parses."""
+    found = []
+    for m in re.finditer(r"```action\s*(\{[\s\S]*?\})\s*```", text):
+        try:
+            a = json.loads(m.group(1))
+        except ValueError:
+            continue
+        code = a.get("code")
+        code = "\n".join(code) if isinstance(code, list) else code
+        if a.get("do") == "python" and isinstance(code, str):
+            found.append((str(a.get("title") or "code"), code))
+    return found
 
 
 def code_in_prose(conv, turn):
@@ -143,6 +173,14 @@ def code_in_prose(conv, turn):
                              "its \"code\" value (only `volume`, `reference` and the real ndl functions), and say in a "
                              "sentence what it does and what to press.",
                        shown="The code wasn't proposed as an action: proposing it now.")
+    bad = [f"In the program \"{title}\":\n" + "\n".join(f"- {p}" for p in found)
+           for title, code in actions_in(text) if (found := problems_in(code))]
+    if bad:
+        return Verdict(again="The program you proposed would fail, so it was not offered to the person. Correct it and propose the "
+                             "whole program again as one ```action block (np and ndl are already defined: don't import them; use "
+                             "only the real ndl functions, and `reference` is whatever image the person or \"second\" names):\n\n"
+                             + "\n\n".join(bad),
+                       shown="The program had a mistake it would have failed on: correcting it.")
 
 OPTIONS = """
 

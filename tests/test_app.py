@@ -97,7 +97,7 @@ class AssistantLimits(unittest.TestCase):
         from server import assistant, engine
         prompt = make_assistant(None).prompt(None)
         for words in ("ALWAYS proposed as an action block", "no ndl.load", "no image names or paths in code",
-                      "`volume` (the image on screen) and `reference`", "Never invent a second image", "REPLACES the image on screen"):
+                      "`volume` (the image on screen) and `reference`", "Never invent a name", "REPLACES the image on screen", "runs the program AT ONCE"):
             self.assertIn(words, prompt)
         # the examples in the prompt are real action blocks and the programs in them run
         import numpy as np

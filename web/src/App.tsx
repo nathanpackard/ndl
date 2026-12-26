@@ -3,14 +3,14 @@ import { api } from "@toolkits/app-server";
 import { AppShell } from "@toolkits/app-shell";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "./api/schema";
-import { HelpDialog, OperationDialog, PropertiesDialog, RawDialog, ScriptDialog, SecondImageDialog, SeveralDialog, WindowDialog } from "./Dialogs";
+import { SecondPicker, HelpDialog, OperationDialog, PropertiesDialog, RawDialog, ScriptDialog, SecondImageDialog, SeveralDialog, WindowDialog } from "./Dialogs";
 import { otherImages, working, type ImageEntry } from "./images";
 import { cancel as cancelJob, finished, lookAt, readOverview, startMaking, takeResult } from "./making";
 import { editPictureAction, makePictureAction } from "./mediaActions";
 import { MediaDialog, type MediaOverview, type Wish } from "./MediaDialog";
 import { MenuBar, type Item, type MenuSpec } from "./Menu";
 import { ImagesPane, LogPane, ProcessPane } from "./Panes";
-import { operations, type Step } from "./operations";
+import { operations, type Others, type Step } from "./operations";
 import type { Job } from "./toolkits/media-studio";
 import { startingViews, ViewWindow, type Shared, type Tool, type ViewState } from "./Views";
 import { autoWindow, LUTS, parseVolume, type Volume } from "./volume";
@@ -286,10 +286,20 @@ export function App() {
     }
   };
 
-  const draft = useCallback((title: string, program: string) => {
-    setCode(`# ${title}\n${program}`);
-    setDialog({ kind: "script" });
-  }, []);
+  // the assistant's python action names its second image; when it can't be found, a small picker (not a window) asks
+  const [picking, setPicking] = useState<{ title: string; why: string; options: { id: string; name: string }[]; done: (id: string | null) => void } | null>(null);
+  const latest = useRef({ images, current });
+  latest.current = { images, current };
+  const others = useRef<Others>({
+    list: () => otherImages(latest.current.images, latest.current.current),
+    check: async (code) => {
+      const reply = await fetch("/api/check-code", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) }).catch(() => null);
+      const found: string[] = reply?.ok ? ((await reply.json().catch(() => null))?.problems ?? []) : [];
+      if (found.length) setError(`The program wasn't run; it has mistakes:\n${found.map((p) => `- ${p}`).join("\n")}`);  // the assistant is told on the next message, like any failure
+      return found;
+    },
+    pick: (title, options, why) => new Promise<string>((resolve, reject) => setPicking({ title, why, options, done: (id) => (setPicking(null), id ? resolve(id) : reject(new Error("No second image was chosen, so nothing ran."))) })),
+  }).current;
 
   const startMakingImage = async (wish: Wish) => {
     setError("");
@@ -300,7 +310,7 @@ export function App() {
   // What the assistant may propose: ndl's operations, plus the picture-making jobs (with the models read when the page opened, and again by the media menu)
   const currentImage = images.find((i) => i.id === current);
   const actions = [
-    ...operations(run, info?.python, draft),
+    ...operations(run, info?.python, others),
     makePictureAction(startMakingImage, () => overview, () => mediaWhy),
     editPictureAction(startMakingImage, () => overview, () => mediaWhy, () => currentImage),
   ];
@@ -500,7 +510,7 @@ export function App() {
           id: "assistant",
           label: "Assistant",
           icon: "🤖",
-          content: <AssistantPanel context={onScreen} actions={actions} suggestions={["What can you do?", "What am I looking at?", "Clean up the noise", "Draft a script to find the edges"]} />,
+          content: <AssistantPanel context={onScreen} actions={actions} suggestions={["What can you do?", "What am I looking at?", "Clean up the noise", "Write a script to find the edges"]} />,
         },
         {
           id: "files",
@@ -563,6 +573,7 @@ export function App() {
         {dialog?.kind === "media" && <MediaDialog kind={dialog.media} overview={overview} image={images.find((i) => i.id === current)} start={startMakingImage} close={() => setDialog(null)} />}
         {dialog?.kind === "window" && focused && <WindowDialog vol={focused.vol} window={focused.win} set={(w) => setWinOf(focusId, w)} auto={() => setWinOf(focusId, autoWindow(focused.vol))} close={() => setDialog(null)} />}
         {dialog?.kind === "properties" && info && data && <PropertiesDialog info={info} vol={data.vol} color={color} close={() => setDialog(null)} />}
+        {picking && <SecondPicker {...picking} />}
         {dialog?.kind === "help" && <HelpDialog options={options} close={() => setDialog(null)} />}
         {dialog?.kind === "script" && <ScriptDialog code={code} setCode={setCode} busy={busy} python={python} others={otherImages(images, current)} second={scriptSecond} setSecond={setScriptSecond} close={() => setDialog(null)} run={() => run({ op: "python", title: "my script", code, second: scriptSecond || null })} />}
       </div>
