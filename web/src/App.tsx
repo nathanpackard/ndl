@@ -4,9 +4,9 @@ import { AppShell } from "@toolkits/app-shell";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { components } from "./api/schema";
 import { SecondPicker, HelpDialog, OperationDialog, PropertiesDialog, RawDialog, ScriptDialog, SecondImageDialog, SeveralDialog, WindowDialog } from "./Dialogs";
-import { otherImages, working, type ImageEntry } from "./images";
+import { otherImages, shapeWords, spatialAxes, working, type ImageEntry } from "./images";
 import { cancel as cancelJob, finished, lookAt, readOverview, startMaking, takeResult } from "./making";
-import { editPictureAction, makePictureAction } from "./mediaActions";
+import { editPictureAction, make3dAction, makePictureAction } from "./mediaActions";
 import { MediaDialog, type MediaOverview, type Wish } from "./MediaDialog";
 import { MenuBar, type Item, type MenuSpec } from "./Menu";
 import { ImagesPane, LogPane, ProcessPane } from "./Panes";
@@ -313,6 +313,7 @@ export function App() {
     ...operations(run, info?.python, others),
     makePictureAction(startMakingImage, () => overview, () => mediaWhy),
     editPictureAction(startMakingImage, () => overview, () => mediaWhy, () => currentImage),
+    make3dAction(startMakingImage, () => overview, () => mediaWhy, () => currentImage),
   ];
 
   useEffect(() => {
@@ -379,7 +380,7 @@ export function App() {
     if (job.state !== "done") return setError(job.state === "cancelled" ? "Making the image was cancelled." : job.message || "The model couldn't make that image.");
     (async () => {
       try {
-        const name = await takeResult(job, wish.prompt);
+        const name = await takeResult(job, wish.prompt, wish.name);
         await show();
         setSaved(`Made ${name}: it is now the current image.`);
       } catch (e) {
@@ -488,8 +489,8 @@ export function App() {
 
   const onScreen = () =>
     info
-      ? `A ${info.shape.length}D volume, NumPy shape ${info.shape.join("×")}, ${info.dtype}, values ${info.min} to ${info.max}, mean ${info.mean}. ` +
-        `This is the current image, "${info.name}". ${images.length > 1 ? `Open images: ${images.map((i) => `"${i.name}" (${i.shape.join("×")} ${i.dtype})`).join(", ")}. ` : ""}` +
+      ? `A ${shapeWords({ shape: info.shape, color: info.color })}, NumPy shape ${info.shape.join("×")}, ${info.dtype}, values ${info.min} to ${info.max}, mean ${info.mean}. ` +
+        `This is the current image, "${info.name}". ${images.length > 1 ? `Open images: ${images.map((i) => `"${i.name}" (${i.shape.join("×")} ${i.dtype}, ${spatialAxes(i) <= 2 ? "flat" : "volume"})`).join(", ")}. ` : ""}` +
         `Made by, in order: ${info.history.join("; ")}. The crosshair is at viewer position (${cursorNow.current.join(", ")}) (axis 0 is NumPy's last axis).` +
         (info.output ? `\nThe last Python run printed:\n${info.output}` : "") +
         (error ? `\nThe last operation failed: ${error}` : "") +
@@ -550,7 +551,7 @@ export function App() {
           <span className="grow" />
           {making && (
             <span className="making" role="status">
-              {making.wish.kind === "image-edit" ? "Changing the image" : "Making an image"}: {working(making.job.state) ? `${making.job.state}${making.job.progress ? ` ${Math.round(making.job.progress * 100)}%` : ""}` : making.job.state}
+              {making.wish.kind === "image-edit" ? "Changing the image" : making.wish.kind === "image-volume" ? "Making a 3D volume" : "Making an image"}: {working(making.job.state) ? `${making.job.state}${making.job.progress ? ` ${Math.round(making.job.progress * 100)}%` : ""}` : making.job.state}
               {making.job.message ? ` (${making.job.message})` : ""}{" "}
               <button className="link" onClick={stopMaking}>Cancel</button>
             </span>

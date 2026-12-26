@@ -9,7 +9,8 @@ export interface MediaOverview {
   can: string[];
 }
 
-export type Wish = { kind: "image" | "image-edit"; model: string; prompt: string };
+/** `settings` are the model's own numbers (a volume's layers); `name` is what the finished image is called, when the words don't make a name. */
+export type Wish = { kind: "image" | "image-edit" | "image-volume"; model: string; prompt: string; settings?: Record<string, number>; name?: string };
 
 /** `overview` is what the host said (null while it is being read, "off" when there is no media service here). */
 export function MediaDialog({ kind, overview, image, start, close }: { kind: "image" | "image-edit"; overview: MediaOverview | null | "off"; image: ImageEntry | undefined; start: (w: Wish) => Promise<void>; close: () => void }) {

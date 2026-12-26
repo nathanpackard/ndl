@@ -3,10 +3,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { components } from "./api/schema";
 import { SecondImageDialog, SeveralDialog } from "./Dialogs";
-import { editProblem, kindOf, modelsFor, otherImages, sizeOf, type ImageEntry } from "./images";
+import { editProblem, shapeWords, volumeProblem, kindOf, modelsFor, otherImages, sizeOf, type ImageEntry } from "./images";
 import { cancel, finished, lookAt, nameFromWords, readOverview, startMaking, takeResult } from "./making";
 import { MediaDialog } from "./MediaDialog";
-import { editPictureAction, makePictureAction } from "./mediaActions";
+import { editPictureAction, layersFrom, make3dAction, makePictureAction } from "./mediaActions";
 import { ImagesPane } from "./Panes";
 import { instructions, parseReply } from "@toolkits/ai-assistant/actions";
 
@@ -212,6 +212,24 @@ describe("the job", () => {
     await expect(takeResult({ id: "j1", state: "done" } as never, "x")).rejects.toThrow("video/mp4");
     expect(nameFromWords("  ")).toBe("image.png");
   });
+
+  it("sends the open picture as the input with the settings, and opens the .npy result as a new image named for the picture", async () => {
+    pretend({
+      "/api/volume/export?format=png": () => new Response(new Uint8Array([137, 80]), { headers: { "content-type": "application/octet-stream" } }),
+      "/api/media/files": json({ id: "f1" }),
+      "/api/media/jobs": json({ id: "j3", state: "queued" }),
+    });
+    await startMaking({ kind: "image-volume", model: "depth3", prompt: "", settings: { depth_layers: 64, thickness: 1 }, name: "robot 3d" });
+    expect(calls.map((c) => c.url)).toEqual(["/api/volume/export?format=png", "/api/media/files", "/api/media/jobs"]);
+    expect(JSON.parse(String(calls[2].init?.body))).toMatchObject({ kind: "image-volume", inputs: ["f1"], settings: { depth_layers: 64, thickness: 1 } });
+    calls.length = 0;
+    pretend({
+      "/api/media/files/j3": () => new Response(new Uint8Array([1]), { headers: { "content-type": "application/x-npy" } }),
+      "/api/volume/load": json({ id: "i4" }),
+    });
+    expect(await takeResult({ id: "j3", state: "done" } as never, "", "robot 3d")).toBe("robot 3d.npy");
+    expect(calls[1].url).toBe("/api/volume/load?name=robot+3d.npy");
+  });
 });
 
 describe("who may make pictures", () => {
@@ -232,6 +250,57 @@ describe("who may make pictures", () => {
   it("proposes the picture when nothing says no", () => {
     const make = makePictureAction(async () => {}, overview, () => "");
     expect(String(make.describe?.({ words: "a dog" }))).toContain("Make a new picture");
+  });
+});
+
+describe("making a flat picture 3D", () => {
+  const flat = { shape: [64, 80, 3], dtype: "uint8", color: true, name: "robot.png" };
+  const overview = () => ({ models: [{ model: "pics", kinds: ["image"] }, { model: "from-depth", kinds: ["image-volume"], inputs: { image: 2 } }, { model: "depth3", kinds: ["image-volume"], inputs: { image: 1 } }], can: ["upload"] }) as never;
+
+  it("describes what it will do and runs the job on the one-picture depth model, with the layers and thickness", async () => {
+    const calls: unknown[] = [];
+    const act = make3dAction(async (w) => void calls.push(w), overview, () => "", () => flat);
+    expect(String(act.describe?.({ layers: "detailed 128", thickness: "2" }))).toMatch(/robot\.png.*128 depth layers, thickness 2.*depth3/);
+    await act.run({});
+    await act.run({ layers: "quick 32", thickness: "3" });
+    expect(calls).toEqual([
+      { kind: "image-volume", model: "depth3", prompt: "", settings: { depth_layers: 64, thickness: 1 }, name: "robot 3d" },
+      { kind: "image-volume", model: "depth3", prompt: "", settings: { depth_layers: 32, thickness: 3 }, name: "robot 3d" },
+    ]);
+  });
+
+  it("refuses a picture that already has depth, in plain words, when proposed and when run", async () => {
+    const volume = { ...flat, shape: [10, 64, 80], color: false };
+    const act = make3dAction(async () => {}, overview, () => "", () => volume);
+    expect(String(act.describe?.({}))).toContain("This image already has 3 spatial axes; it needs to be a flat picture");
+    await expect(act.run({})).rejects.toThrow("already has 3 spatial axes");
+    const coloured = { ...flat, shape: [10, 64, 80, 3] };
+    await expect(make3dAction(async () => {}, overview, () => "", () => coloured).run({})).rejects.toThrow("already has 3 spatial axes");
+    expect(volumeProblem({ shape: [64, 80], dtype: "uint8", color: false })).toBeNull();
+    expect(volumeProblem(undefined)).toMatch(/no image/);
+  });
+
+  it("says why not for sign-in, no models, and still asking", async () => {
+    expect(String(make3dAction(async () => {}, overview, () => "Sign in.", () => flat).describe?.({}))).toContain("Sign in.");
+    expect(String(make3dAction(async () => {}, () => null, () => "", () => flat).describe?.({}))).toContain("Still asking");
+    const none = () => ({ models: [{ model: "pics", kinds: ["image"] }], can: [] }) as never;
+    expect(String(make3dAction(async () => {}, none, () => "", () => flat).describe?.({}))).toContain("no depth model");
+    await expect(make3dAction(async () => {}, none, () => "", () => flat).run({})).rejects.toThrow("no depth model");
+  });
+
+  it("reads the named layer choices and refuses nonsense", () => {
+    expect([layersFrom(""), layersFrom("quick 32"), layersFrom("Normal"), layersFrom("detailed 128"), layersFrom(16)]).toEqual([64, 32, 64, 128, 16]);
+    expect(() => layersFrom("lots")).toThrow("quick 32");
+    expect(() => layersFrom(5000)).toThrow("quick 32");
+  });
+});
+
+describe("how the model is told what an image is", () => {
+  it("says flat picture or volume from the real shape; colour is not an axis of space", () => {
+    expect(shapeWords({ shape: [64, 80, 3], color: true })).toBe("flat picture (2 spatial axes, colour)");
+    expect(shapeWords({ shape: [64, 80], color: false })).toBe("flat picture (2 spatial axes, grey)");
+    expect(shapeWords({ shape: [10, 64, 80], color: false })).toBe("volume (3 spatial axes, grey)");
+    expect(shapeWords({ shape: [10, 64, 80, 3], color: true })).toBe("volume (3 spatial axes, colour)");
   });
 });
 

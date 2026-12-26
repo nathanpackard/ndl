@@ -21,7 +21,7 @@ export async function readOverview(): Promise<MediaOverview | "off"> {
 /** Ask for the job. To edit, the current image goes in first: exported as a PNG and handed to the media toolkit. */
 export async function startMaking(wish: Wish): Promise<Job> {
   const inputs: string[] = [];
-  if (wish.kind === "image-edit") {
+  if (wish.kind !== "image") {
     const exported = await fetch("/api/volume/export?format=png");
     if (!exported.ok) throw new Error(said(await exported.json().catch(() => null), exported.status));
     const sent = await mediaApi.POST("/api/media/files", {
@@ -32,7 +32,7 @@ export async function startMaking(wish: Wish): Promise<Job> {
     if (!sent.data) throw new Error(said(sent.error, sent.response.status));
     inputs.push(sent.data.id);
   }
-  const { data, error, response } = await mediaApi.POST("/api/media/jobs", { body: { kind: wish.kind, model: wish.model, prompt: wish.prompt, settings: {}, inputs } });
+  const { data, error, response } = await mediaApi.POST("/api/media/jobs", { body: { kind: wish.kind, model: wish.model, prompt: wish.prompt, settings: wish.settings ?? {}, inputs } });
   if (!data) throw new Error(said(error, response.status));
   return data;
 }
@@ -49,19 +49,19 @@ export async function cancel(id: string): Promise<Job> {
   return data;
 }
 
-const EXTENSIONS: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/bmp": "bmp" };
+const EXTENSIONS: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/bmp": "bmp", "application/x-npy": "npy" };
 
 /** A name for the new image: the start of the words. */
 export const nameFromWords = (prompt: string, ext = "png") => `${prompt.trim().replace(/\s+/g, " ").slice(0, 40).trim() || "image"}.${ext}`;
 
 /** The finished picture, opened as a new image in the list. Returns the name it was given. */
-export async function takeResult(job: Job, prompt: string): Promise<string> {
+export async function takeResult(job: Job, prompt: string, called?: string): Promise<string> {
   const file = await mediaApi.GET("/api/media/files/{file_id}", { params: { path: { file_id: job.id } }, parseAs: "blob" });
   if (!file.data) throw new Error(said(file.error, file.response.status));
   const type = (file.response.headers.get("content-type") ?? "").split(";")[0].trim();
   const ext = EXTENSIONS[type];
   if (!ext) throw new Error(`The model made a ${type || "file"} that ndl can't open as an image.`);
-  const name = nameFromWords(prompt, ext);
+  const name = called ? `${called}.${ext}` : nameFromWords(prompt, ext);
   const loaded = await fetch(`/api/volume/load?${new URLSearchParams({ name })}`, { method: "POST", body: file.data });
   if (!loaded.ok) throw new Error(said(await loaded.json().catch(() => null), loaded.status));
   return name;

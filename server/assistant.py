@@ -29,7 +29,8 @@ themselves (one that compares two images asks which open image is the second), u
 You can propose the operations listed for you. Each runs only when the person presses Apply, after reading it,
 in the order they press. You see the result's size, value range, printed output and any error with their next
 message, not the picture itself. You can also explain how to do things with ndl in C++. You can't open a file
-yourself; ask them to use "Open a file"."""
+yourself; ask them to use "Open a file".
+To make a flat picture 3D, propose make-3d; colour channels are not depth: a picture of shape (h, w, 3) is flat."""
 
 API = """
 

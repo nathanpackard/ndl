@@ -1,8 +1,9 @@
 // What the in-app assistant may propose about making pictures: the same media-studio jobs the New ▸ "Make an image from words…"
 // menu asks for, so "load a new picture of a generated dog" works from the assistant's chat too. The person approves first (an Apply card).
 import type { Action } from "@toolkits/ai-assistant/actions";
+import type { MediaModel } from "./images";
 import type { MediaOverview, Wish } from "./MediaDialog";
-import { editProblem } from "./images";
+import { editProblem, volumeProblem } from "./images";
 
 /** Words saying why this person may not make pictures here (from `access.may("media")`), or "" when they may. */
 type NotAllowed = () => string;
@@ -78,6 +79,70 @@ export function editPictureAction(make: (wish: Wish) => Promise<void>, overview:
       const model = models[0];
       if (!model) throw new Error("This computer has no picture models that can change a picture.");
       await make({ kind: "image-edit", model: model.model, prompt: words });
+    },
+  };
+}
+
+/** The depth choices, by name: more layers are a finer depth and a bigger volume. */
+export const LAYER_CHOICES: Record<string, number> = { quick: 32, normal: 64, detailed: 128 };
+const DEFAULT_LAYERS = LAYER_CHOICES.normal;
+
+/** "detailed", "detailed 128", "quick 32" or a number; nothing means normal. Throws in plain words for what it can't read. */
+export function layersFrom(value: unknown): number {
+  const text = String(value ?? "").trim().toLowerCase();
+  if (!text) return DEFAULT_LAYERS;
+  const word = Object.keys(LAYER_CHOICES).find((w) => text.startsWith(w));
+  if (word) return LAYER_CHOICES[word];
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < 2 || n > 1024) throw new Error("layers is quick 32, normal 64 or detailed 128 (or a whole number from 2 to 1024).");
+  return n;
+}
+
+function thicknessFrom(value: unknown): number {
+  const text = String(value ?? "").trim();
+  if (!text) return 1;
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < 1 || n > 1024) throw new Error("thickness is a whole number from 1 (thin) up.");
+  return n;
+}
+
+/** Making the open flat picture 3D: its depth is estimated by a model and each pixel placed at its depth, giving a (depth, height, width, 3) volume that opens as a new image. */
+export function make3dAction(make: (wish: Wish) => Promise<void>, overview: Overview, notAllowed: NotAllowed, image: () => { shape: number[]; dtype: string; color: boolean; name: string } | undefined): Action {
+  const models = (): MediaModel[] =>
+    overview() && overview() !== "off" ? overview().models.filter((m) => m.kinds.includes("image-volume") && (m.inputs?.image === undefined || m.inputs.image === 1)) : [];
+  const check = (v: Record<string, unknown>) => {
+    if (notAllowed()) throw new Error(notAllowed());
+    const problem = volumeProblem(image());
+    if (problem) throw new Error(problem);
+    const layers = layersFrom(v.layers);
+    const thickness = thicknessFrom(v.thickness);
+    return { layers, thickness };
+  };
+  return {
+    name: "make-3d",
+    description:
+      "Make the open flat picture 3D, on this computer's depth model (the media-studio toolkit): the depth of each pixel is estimated and the picture becomes a volume with a real depth axis (a colour picture has no depth: its three channels are red, green and blue). The volume opens as a new image; the picture stays as it is. Only a flat 8-bit picture can be made 3D.",
+    fields: {
+      layers: "how finely to cut the depth: 'quick 32', 'normal 64' (the default) or 'detailed 128'",
+      thickness: "how many layers each point is repeated going away from the camera (default 1, thin; more makes it solid)",
+    },
+    describe: (v) => {
+      try {
+        const { layers, thickness } = check(v);
+        if (overview() === null) throw new Error(STILL_ASKING);
+        const found = models();
+        if (!found.length) throw new Error("This computer has no depth model that can make a picture 3D. Ask the creator to allow depth and 3D for this app in Bugalug, then try again.");
+        return `Make "${image()?.name}" 3D: ${layers} depth layers, thickness ${thickness} (on ${found[0].model}). The volume will open as a new image when it's done.`;
+      } catch (e) {
+        return e as Error;
+      }
+    },
+    run: async (v) => {
+      const { layers, thickness } = check(v);
+      const model = models()[0];
+      if (!model) throw new Error("This computer has no depth model that can make a picture 3D.");
+      const base = (image()?.name ?? "image").replace(/\.[^.]*$/, "");
+      await make({ kind: "image-volume", model: model.model, prompt: "", settings: { depth_layers: layers, thickness }, name: `${base} 3d` });
     },
   };
 }
