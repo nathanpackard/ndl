@@ -82,10 +82,10 @@ else:
     if k.ndim != len(space):
         raise ValueError(f"The second image has {k.ndim} axes; this one has {len(space)} (not counting colour).")
     k = k / (k.sum() or 1.0)
-    spectrum = np.fft.rfftn(k, s=space)
     axes = tuple(range(len(space)))
+    spectrum = np.fft.rfftn(k, s=space, axes=axes)
     blurred = np.stack([np.fft.irfftn(np.fft.rfftn(a[..., c], axes=axes) * spectrum, s=space, axes=axes)
-                        for c in range(3)], axis=-1) if colour else np.fft.irfftn(np.fft.rfftn(a) * spectrum, s=space)
+                        for c in range(3)], axis=-1) if colour else np.fft.irfftn(np.fft.rfftn(a, axes=axes) * spectrum, s=space, axes=axes)
     result = np.clip(blurred, 0, 255).astype(np.uint8)
 print("convolved with the second image, as a normalised kernel (circular edges)")
 """
