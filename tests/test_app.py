@@ -78,6 +78,28 @@ class AssistantLimits(unittest.TestCase):
             if ".test." not in page.name:
                 self.assertNotRegex(page.read_text(), r"fetch\(\s*[`\"']/api/media", page.name)
 
+    def test_a_request_for_a_picture_is_met_with_the_exact_proposal_not_a_file_or_a_helper(self):
+        from server.assistant import NO_FOLDER
+        prompt = make_assistant(None).prompt(None)
+        self.assertIn(NO_FOLDER, prompt)
+        self.assertIn('{"do": "make-picture", "words": ', prompt)   # the block to write, with an example
+        self.assertIn("don't hand it to a helper", prompt)
+        self.assertIn("no Write", prompt)
+
+    def test_the_runtime_assistant_is_offered_no_tool_that_writes(self):
+        assistant = make_assistant(None)
+        names = {t["name"] for t in assistant.offered_tools()}
+        self.assertIn("Read", names)
+        self.assertFalse(names & {"Edit", "Write", "MultiEdit", "NotebookEdit"}, names)
+        self.assertTrue({"Edit", "Write"} <= set(assistant.disallowed))
+
+    def test_the_helper_is_for_looking_up_headers_not_for_the_apps_operations(self):
+        from server.toolkits.ai_assistant import team
+        crew = team.load(Path(tempfile.mkdtemp()), Path(__file__).resolve().parent.parent / "team")
+        explainer = next(a for a in crew["agents"] if a["name"] == "explainer")
+        self.assertIn("never use it for", explainer["description"])
+        self.assertIn("making pictures", explainer["description"])
+
     def test_no_web_access(self):
         allowed = make_assistant(None).policy.allowed_tools
         self.assertNotIn("WebSearch", allowed)

@@ -1,6 +1,6 @@
 ---
 name: explainer
-description: Use to find out what ndl can do or how to call something: which function does a job, its parameters, and a short example. Looks it up in the headers; never guesses a signature.
+description: Use only to look up a C++ function of the ndl library in its headers: which function does a job, its parameters, and a short example. Knows nothing of the app's own operations (making pictures, opening files, what to Apply); never use it for those, nor for a request to make or change something.
 tools: Read, Grep, Glob
 model: fast
 ---
