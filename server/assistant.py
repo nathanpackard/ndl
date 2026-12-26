@@ -243,14 +243,7 @@ TIERS = {
 }
 
 
-class NdlAssistant(Assistant):
-    """The assistant without the tools that write files: ndl's assistant proposes operations, it never changes a file
-    (the toolkit offers Edit and Write to a model it runs itself whenever it can read files, so they're taken out here)."""
-
-    def offered_tools(self):
-        return [t for t in super().offered_tools() if t["name"] not in WRITING]
-
-
+# (the toolkit offers Edit and Write to a model it runs itself whenever it can read files: `disallowed` takes them out, from 2.61)
 WRITING = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 
 
@@ -258,7 +251,7 @@ def make_assistant(context):
     folder = Path(context) if context else Path(tempfile.mkdtemp(prefix="ndl-assistant-"))
     if not context:  # nothing is ever added to a folder of the person's
         copy_headers(folder)
-    return NdlAssistant(
+    return Assistant(
         "ndl",
         name="Assistant",
         workdir=lambda: folder,

@@ -29,7 +29,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..app_server import Reply
-from . import documents, jobs, models, team
+from . import documents, jobs, models, proposals, team
 from .allowance import Allowance
 from .changes import Watch
 from .engine import AVAILABLE, Assistant, Conversation, Limit, Records, describe_tool, plan_steps
@@ -266,6 +266,7 @@ class Overview(Reply):
     told: dict[str, bool] = Field(default_factory=lambda: {"context": True, "news": True, "actions": True}, description="what each message carries now: the creator's rule for a part, else the person's own choice (settings)")
     can: Can = Field(default_factory=Can, description="what the people using the app may change (the creator decides)")
     look: Look = Field(default_factory=Look, description="how the creator wants it to look")
+    apply_repair_rounds: int = Field(0, description="how often a failed Apply goes back to the model for a corrected proposal (0: never)")
     told_open: dict[str, bool] = Field(default_factory=lambda: {"context": True, "news": True, "actions": True}, description="which of those the person may change (the creator can fix a part on or off)")
     suggest_models: bool = Field(False, description="the assistant may suggest a different model (shown as Switch / Stay)")
     coding_url: Optional[str] = Field(None, description="where an app-change request can be handed on, when the app runs on Bugalug")
@@ -315,6 +316,8 @@ class Message(BaseModel):
     mode: Optional[str] = None
     model: Optional[str] = None
     context: str = Field("", max_length=200_000, description="what the person is looking at, and what can be proposed")
+    apply_failed: Optional[str] = Field(None, max_length=4000, description="run-time repair: the plain error text of an Apply that failed (text only, no data); `text` is then ignored and the toolkit writes the follow-up")
+    action: str = Field("", max_length=200, description="with apply_failed: the name of the action that failed")
 
 
 class Sent(Reply):
@@ -471,7 +474,7 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
         """Whether the assistant can run, its modes and models, its usage limit, and past conversations."""
         offered, crew = a.choices(), a.team()
         return Overview(guidance="guidance" in a.features, team=bool(crew["agents"] or crew["skills"]), available=bool(offered), name=a.name, modes=a.modes, models=offered, model=a.model(),
-                        limit=a.limit.view(), conversations=a.records.list(), suggest_models=a.suggests_models(), settings=bool(a.settings), told=a.told(), told_open=a.told_open(), can=Can(**{k: a.may(k) for k in Can.model_fields}), look=Look(**a.look()),
+                        limit=a.limit.view(), conversations=a.records.list(), suggest_models=a.suggests_models(), settings=bool(a.settings), apply_repair_rounds=a.apply_repair_rounds, told=a.told(), told_open=a.told_open(), can=Can(**{k: a.may(k) for k in Can.model_fields}), look=Look(**a.look()),
                         cost=a.chosen.get("show_cost") is True,
                         coding_url=os.environ.get("BUGALUG_CODING_URL") if a.app_requests else None,
                         account_url=account_url(),
@@ -651,11 +654,20 @@ def router(assistant: Union[Assistant, Callable[[str], Assistant]], prefix="/api
         """Send a message: it starts a turn, or is queued if one is running (all queued messages go
         together when it ends)."""
         c = conv(a, cid, msg.mode)
-        if not msg.text.strip():
+        if msg.apply_failed is None and not msg.text.strip():
             raise HTTPException(400, "Nothing to send.")
         c.context = msg.context
         if msg.model and a.may("model"):
             c.record["model"] = msg.model
+        if msg.apply_failed is not None:   # run-time repair: bounded here, never by the page
+            if c.apply_repairs >= a.apply_repair_rounds:
+                return Sent(state="refused", queue=c.record["queue"])
+            c.apply_repairs += 1
+            a.audit("assistant.repair", conversation=cid, action=msg.action, kind="apply", round=c.apply_repairs)
+            text = proposals.apply_repair_message(msg.apply_failed)
+            state = c.send(text, {"shown": f"Applying that failed; asking for a corrected version (round {c.apply_repairs})."})
+            return Sent(state=state, queue=c.record["queue"])
+        c.apply_repairs = 0   # (a message from the person starts the count again)
         state = c.send(msg.text)
         return Sent(state=state, queue=c.record["queue"])
 

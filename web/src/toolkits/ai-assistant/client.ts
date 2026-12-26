@@ -26,7 +26,7 @@ export type AssistantEvent =
   | { type: "undo"; tool: string; file: string }
   | ({ type: "limit" } & LimitView)
   | { type: "error"; text: string }
-  | { type: "note"; text: string }
+  | { type: "note"; text: string; repair?: number }
   | { type: "steps"; steps: { text: string; now: string; state: "todo" | "doing" | "done" }[] }
   | { type: "question"; id: string; questions: { question: string; header: string; multiSelect: boolean; options: { label: string; description: string }[] }[] }
   | { type: "done"; cost: number; error: boolean; queued: number }

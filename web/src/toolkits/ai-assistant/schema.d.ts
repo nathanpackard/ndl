@@ -1191,6 +1191,17 @@ export interface components {
              * @default
              */
             context: string;
+            /**
+             * Apply Failed
+             * @description run-time repair: the plain error text of an Apply that failed (text only, no data); `text` is then ignored and the toolkit writes the follow-up
+             */
+            apply_failed?: string | null;
+            /**
+             * Action
+             * @description with apply_failed: the name of the action that failed
+             * @default
+             */
+            action: string;
         };
         /** Meter */
         Meter: {
@@ -1329,6 +1340,12 @@ export interface components {
             can: components["schemas"]["Can"];
             /** @description how the creator wants it to look */
             look: components["schemas"]["Look"];
+            /**
+             * Apply Repair Rounds
+             * @description how often a failed Apply goes back to the model for a corrected proposal (0: never)
+             * @default 0
+             */
+            apply_repair_rounds: number;
             /**
              * Told Open
              * @description which of those the person may change (the creator can fix a part on or off)

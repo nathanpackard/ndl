@@ -95,7 +95,7 @@ describe("AssistantPanel", () => {
     });
     render(<AssistantPanel conversation="c1" />);
     expect((await screen.findByRole("status")).textContent).toMatch(/Working/);
-    cleanup();
+    cleanup(); localStorage.clear();
     // the server says nothing is running (though the page last heard "busy"): never Working
     fakeServer({
       "GET /api/assistant": () => overview(),
@@ -197,7 +197,7 @@ describe("AssistantPanel", () => {
     });
     render(<AssistantPanel conversation="c4" />);
     expect((await screen.findByRole("status")).textContent).toMatch(/Working · Reading part 2 · 0:0/);
-    cleanup();
+    cleanup(); localStorage.clear();
     fakeServer({
       "GET /api/assistant": () => overview(),
       "GET /api/assistant/conversations/{cid}": () => turn([{ type: "tool", text: "Reading part 2" }, permission]),
@@ -727,7 +727,7 @@ describe("AssistantPanel", () => {
     render(<AssistantPanel />);
     await screen.findByLabelText("Message to Chef");
     expect(screen.queryByRole("button", { name: "Dictate" })).toBeNull();
-    cleanup();
+    cleanup(); localStorage.clear();
     const rec = { start: vi.fn(), stop: vi.fn() } as Record<string, unknown>;
     (window as unknown as Record<string, unknown>).SpeechRecognition = function () { return rec; };
     const onDictate = vi.fn();
@@ -757,7 +757,7 @@ describe("AssistantPanel", () => {
     render(<AssistantPanel onLearning={learning} />);
     await screen.findByLabelText("Message to Chef");
     await waitFor(() => expect(learning).toHaveBeenCalledWith(false));
-    cleanup();
+    cleanup(); localStorage.clear();
     fakeServer({ "GET /api/assistant": () => ({ ...closed, can: { ...closed.can, rules: true } }) });
     const open = vi.fn();
     render(<AssistantPanel onLearning={open} />);
@@ -810,5 +810,118 @@ describe("answers and long conversations", () => {
     open(turns, { cost: true });
     render(<AssistantPanel conversation="m1" />);
     expect((await screen.findAllByText("≈ $0.50")).length).toBe(20);
+  });
+});
+
+describe("proposals the framework checks", () => {
+  const show = (action: Record<string, unknown>, extra: object[] = []) => {
+    const answer = 'Here.\n```action\n{"do": "run", "code": "print(("}\n```';
+    const events = [...extra, { type: "text", text: answer }];
+    fakeServer({
+      "GET /api/assistant": () => overview(),
+      "POST /api/assistant/conversations": () => ({ id: "c9" }),
+      "POST /api/assistant/conversations/{cid}/send": () => ({ state: "started", queue: [] }),
+      "GET /api/assistant/conversations/{cid}/stream": () => sse({ type: "start", turn: 0 }, ...events, { type: "done", cost: 0, error: false, queued: 0 }),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c9", title: "", mode: "chat", busy: false, queue: [],
+        turns: [{ time: 1, text: "go", cost: 0, events }] }),
+    });
+    const run = vi.fn();
+    const act = { name: "run", description: "Run it.", fields: { code: "text" }, describe: () => "Run the program", run, ...action };
+    render(<AssistantPanel actions={[act as never]} />);
+    return run;
+  };
+  const go = async () => {
+    await userEvent.type(await screen.findByLabelText("Message to Chef"), "go");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+  };
+
+  it("shows the problems in words and keeps Apply off, even when the check is async", async () => {
+    const run = show({ validate: async () => { await Promise.resolve(); return ["The program does not compile."]; } });
+    await go();
+    expect(await screen.findByText("The program does not compile.")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Apply" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: /Apply anyway/ })).toBeNull();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("switches Apply on when the check finds nothing, and an action with no check works as before", async () => {
+    const run = show({ validate: async () => null });
+    await go();
+    await waitFor(() => expect((screen.getByRole("button", { name: "Apply" }) as HTMLButtonElement).disabled).toBe(false));
+    await userEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(run).toHaveBeenCalledWith({ code: "print((" });
+  });
+
+  it("offers Apply anyway only when the action allows it, and asks again first", async () => {
+    const run = show({ validate: () => ["Looks wrong."], allowApplyAnyway: true });
+    await go();
+    await userEvent.click(await screen.findByRole("button", { name: "Apply anyway" }));
+    expect(run).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Apply anyway (sure?)" }));
+    expect(run).toHaveBeenCalled();
+  });
+
+  it("shows a secondary action as a link that runs with the values", async () => {
+    const edit = vi.fn();
+    const run = show({ secondary: [{ label: "Edit first", run: edit }] });
+    await go();
+    await userEvent.click(await screen.findByRole("button", { name: "Edit first" }));
+    expect(edit).toHaveBeenCalledWith({ code: "print((" });
+    expect(run).not.toHaveBeenCalled();
+    expect((screen.getByRole("button", { name: "Apply" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("does not show the card of a proposal the framework sent back for a fix", async () => {
+    show({ validate: () => ["bad"] }, [{ type: "note", text: "asking for a fix (round 1).", repair: 1 }]);
+    await go();
+    expect(await screen.findByText(/asking for a fix/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  });
+});
+
+describe("run-time repair", () => {
+  const setup = (action: Record<string, unknown>, rounds: number, state = "started") => {
+    const events = [{ type: "text", text: 'Here.\n```action\n{"do": "run", "code": "x"}\n```' }];
+    let sends = 0;
+    const server = fakeServer({
+      "GET /api/assistant": () => ({ ...overview(), apply_repair_rounds: rounds }),
+      "POST /api/assistant/conversations": () => ({ id: "c8" }),
+      "POST /api/assistant/conversations/{cid}/send": () => ({ state: sends++ ? state : "started", queue: [] }),
+      "GET /api/assistant/conversations/{cid}/stream": () => sse({ type: "start", turn: 0 }, ...events, { type: "done", cost: 0, error: false, queued: 0 }),
+      "GET /api/assistant/conversations/{cid}": () => ({ id: "c8", title: "", mode: "chat", busy: false, queue: [],
+        turns: [{ time: 1, text: "go", cost: 0, events }] }),
+    });
+    const run = vi.fn(() => { throw new Error("'UInt8DType' object has no attribute '__name__' (line 33)"); });
+    render(<AssistantPanel actions={[{ name: "run", description: "d", fields: { code: "text" }, describe: () => "Run it", run, ...action } as never]} />);
+    return server;
+  };
+  const apply = async () => {
+    await userEvent.type(await screen.findByLabelText("Message to Chef"), "go");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Apply" }));
+  };
+
+  it("shows the plain error and sends only its text back when the action opts in", async () => {
+    const server = setup({ onError: "repair" }, 1);
+    await apply();
+    expect(await screen.findByText(/Couldn't apply: 'UInt8DType'/)).toBeTruthy();
+    await waitFor(() => expect(server.calls("POST /api/assistant/conversations/{cid}/send").length).toBe(2));
+    const body = server.calls("POST /api/assistant/conversations/{cid}/send")[1].body;
+    expect(body.apply_failed).toBe("'UInt8DType' object has no attribute '__name__' (line 33)");
+    expect(body.action).toBe("run");
+  });
+
+  it("does nothing more by default, or when the rounds are 0, or when the server refuses", async () => {
+    for (const [action, rounds] of [[{}, 1], [{ onError: "repair" }, 0]] as const) {
+      cleanup(); localStorage.clear();
+      const server = setup(action, rounds);
+      await apply();
+      expect(await screen.findByText(/Couldn't apply/)).toBeTruthy();
+      expect(server.calls("POST /api/assistant/conversations/{cid}/send").length).toBe(1);
+    }
+    cleanup(); localStorage.clear();
+    setup({ onError: "repair" }, 1, "refused");
+    await apply();
+    expect(await screen.findByText(/Couldn't apply/)).toBeTruthy();
   });
 });

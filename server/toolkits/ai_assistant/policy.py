@@ -155,6 +155,7 @@ class FilesPolicy:
     readable: Callable[[], list] = lambda: []                 # other folders it may read (never change)
     hints: tuple = ()                                         # [(command names, hint)] for refused commands (shell.py)
     keep_line_breaks: bool = False                            # a deletion removes only what was asked, not the line break after it
+    read_only: bool = False                                   # never an edit (a runtime assistant with no folder): the write tools are not even offered
     fixed: tuple = ()                                         # [(file or folder/, why)]: only the person changes these, never the assistant
 
     async def decide(self, conv, name, inp, ctx) -> "Decision":
@@ -178,6 +179,9 @@ class FilesPolicy:
                         {"type": "refused", "text": f"Refused `{shown[:160]}`: {why}"})
         if name in EDIT_TOOLS:
             rel = _inside(inp.get("file_path", ""), root)
+            if self.read_only:   # (second line of defence: the tools are not offered, but a model may still try)
+                return Deny("That file can't be edited here (this assistant only reads).",
+                            {"type": "refused", "text": f"Kept from changing {Path(inp.get('file_path', '')).name}"})
             for where, why in self.fixed:  # the person's own rules: told to say what it would change instead
                 if rel is not None and (rel == where or (where.endswith("/") and rel.startswith(where))):
                     return Deny(f"{self.place(rel)} is fixed: only the person changes it, by hand. {why} Don't try "

@@ -28,7 +28,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Callable, Optional
 
-from . import documents as documents_mod, guard, hooks, jobs, loop, models, ollama, team
+from . import documents as documents_mod, guard, hooks, jobs, loop, models, ollama, proposals, team
 from .rotate import rotate
 from .questions import TOLD as QUESTION_TOLD, question_cards
 from .steps import plan_steps
@@ -383,6 +383,7 @@ class Conversation:
         self.lock = asyncio.Lock()
         self.task = None
         self.changed = []          # files edited in this turn (for the app's validate step)
+        self.apply_repairs = 0     # run-time repairs sent since the person's last message
         self.stalls = 0   # times in a row the model stopped answering
         self.capped, self.cap_runs = False, 0   # the last round stopped at its step limit; rounds carried on in a row
         self.retry, self.failures = None, 0   # a message to send again, and how often in a row that's happened
@@ -605,10 +606,49 @@ class Conversation:
         if not self.busy:
             self.start(text, {"shown": "Trying again"})
 
+    async def _repair(self):
+        """Proposals the framework checks (proposals.py): when the last answer proposes an action whose check finds problems, send the
+        problem text back to the model, up to `repair_rounds` times, before the person sees a card. Every round is audited (no content)
+        and its cost counted in the turn's."""
+        a = self.assistant
+        if not (a.proposal_checks and a.repair_rounds > 0):
+            return
+        first = self.record["turns"][-1]
+        spent = 0.0
+        for rnd in range(1, a.repair_rounds + 1):
+            turn = self.record["turns"][-1]
+            said = "\n".join(e["text"] for e in turn["events"] if e.get("type") == "text")
+            bad = await self._proposal_problem(said)
+            if not bad:
+                break
+            name, problems = bad
+            a.audit("assistant.repair", conversation=self.id, action=name, kind="check", round=rnd)
+            self.emit({"type": "note", "text": f"Checked the proposal and found a problem; asking for a fix (round {rnd}).", "repair": rnd})
+            await self.turn(proposals.repair_message(name, problems), {"shown": f"The proposal has a problem; fixing it (round {rnd})."})
+            spent += self.record["turns"][-1].get("cost", 0) or 0
+        if spent and self.finished:
+            self.finished["cost"] = (first.get("cost", 0) or 0) + spent
+            first["cost_with_repairs"] = self.finished["cost"]
+
+    async def _proposal_problem(self, text):
+        """(action, problems) for the first proposal in `text` whose check finds a problem; a check that fails is no problem."""
+        for name, values in proposals.found(text):
+            check = self.assistant.proposal_checks.get(name)
+            if not check:
+                continue
+            try:
+                problems = proposals.as_list(await hooks.call(check, values))
+            except Exception:
+                continue
+            if problems:
+                return name, problems
+        return None
+
     async def _after_turn(self):
         """The app's after_turn hook: it may add notes, or ask for one more round (the person isn't told the turn
         is over until it has had its say)."""
         a = self.assistant
+        await self._repair()
         if not (a.after_turn or a.validate):
             return
         for rounds in range(hooks.ROUND_LIMIT + 1):
@@ -647,7 +687,8 @@ class Conversation:
                 + a.persona_text() + a.mode_text(self))},
             # (a pre-approved tool never reaches can_use_tool: WebFetch must, so its address is checked)
             allowed_tools=[t for t in a.policy.allowed_tools if t != "WebFetch"],
-            disallowed_tools=[*a.disallowed, *([] if "files" in a.features else ("Read", "Glob", "Grep", "Edit", "Write")),
+            disallowed_tools=[*a.disallowed, *(WRITE_TOOLS if getattr(a.policy, "read_only", False) else ()),
+                              *([] if "files" in a.features else ("Read", "Glob", "Grep", "Edit", "Write")),
                               *([] if "team" in a.features else ("Agent", "Task", "Skill"))],
             permission_mode="default",
             can_use_tool=self.can_use_tool,
@@ -1125,6 +1166,9 @@ class Conversation:
 
 # ---------------------------------------------------------------------- the assistant
 
+WRITE_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")   # the tools that change a file
+
+
 class Assistant:
     recorded = RECORDED                 # the event types kept in a turn (a subclass may add its own)
 
@@ -1145,7 +1189,7 @@ class Assistant:
                  on_edit=None, after_turn=None, before_request=None, on_usage=None, model_key=None, model_allows=None,
                  paid_by="API key", guard_secrets=True,
                  secret_patterns=(), report_style=False, carry_on=False, allowance=None, place=None,
-                 watch=None, validate=None, suggest_models=False, app_requests=False,
+                 watch=None, validate=None, proposal_checks=None, repair_rounds=proposals.REPAIR_ROUNDS, apply_repair_rounds=1, audit=None, suggest_models=False, app_requests=False,
                  name_note=False, settings=None, claude_login=False, feedback=False, documents=None, learn_note="",
                  tiers=None, shipped_team=None, tiers_need=None, mounts=None):
         self.app, self.workdir, self.records, self.policy, self.prompt = app_id, workdir, records, policy, prompt
@@ -1170,6 +1214,10 @@ class Assistant:
             if not budget_for:
                 self.budget_for = lambda mode: settings.load()["budget_per_task"] if mode in self.unattended_modes else None
         self.carry_on, self.allowance, self.watch, self.validate = carry_on, allowance, watch, validate
+        self.proposal_checks = dict(proposal_checks or {})   # action name -> check(values) -> problems (proposals.py)
+        self.repair_rounds = max(0, int(repair_rounds))      # how often a failing proposal goes back to the model (0: never)
+        self.apply_repair_rounds = max(0, int(apply_repair_rounds))   # run-time repair for actions that opt in (`onError: "repair"` on the page)
+        self._audit = audit
         self.setting_sources, self.disallowed = setting_sources, disallowed
         self.client_factory = client_factory
         # what happened since the last message (the person's own edits, a finished job): told with the next one
@@ -1208,7 +1256,10 @@ class Assistant:
         """The tools a model that isn't Claude Code is given (helpers and skills are added to them)."""
         offered = ((("Read", "Glob", "Grep", "Edit", "Write") if "files" in self.features else ())
                    + (("Bash",) if self.policy.commands() else ()))
-        return [t for t in loop.TOOLS if t["name"] in offered] + [x.spec() for x in self.extra_tools]
+        if getattr(self.policy, "read_only", False):   # (a policy that never allows an edit: the model isn't offered one to try)
+            offered = tuple(t for t in offered if t not in WRITE_TOOLS)
+        return [t for t in [*(t for t in loop.TOOLS if t["name"] in offered), *(x.spec() for x in self.extra_tools)]
+                if t["name"] not in self.disallowed]
 
     def system_prompt(self, conv, root, crew):
         """The instructions for a model that isn't Claude Code."""
@@ -1374,11 +1425,21 @@ class Assistant:
             page["busy"] = bool(conv and conv.busy)
         return page
 
+    def audit(self, event, **fields):
+        """Record an event (never its content): the app's `audit(event, **fields)` option (Bugalug's own process passes its audit log),
+        and its trace sink, as kind "audit"."""
+        try:
+            if self._audit:
+                self._audit(event, **fields)
+        except Exception:
+            pass
+        self.traced(None, "audit", audit=event, **fields) if self.trace else None
+
     def traced(self, conv, kind, **fields):
         """Tell the app's trace sink what happened (never breaks the conversation)."""
         if self.trace:
             try:
-                self.trace({"time": time.time(), "conversation": conv.id, "kind": kind, **fields})
+                self.trace({"time": time.time(), "conversation": conv.id if conv else fields.get("conversation"), "kind": kind, **fields})
             except Exception:
                 pass
 

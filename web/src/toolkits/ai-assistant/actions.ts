@@ -11,6 +11,16 @@ export interface Action {
   /** What exactly will run, when a sentence isn't enough (code, a command): shown in full above Apply. */
   preview?: (values: Record<string, unknown>) => string;
   run: (values: Record<string, unknown>) => Promise<void> | void;
+  /** Proposals the framework checks: the problems with these values in plain words, or nothing when they are fine. May be async and
+   *  may ask the app's server. While any remain the card shows them and Apply is switched off (see `allowApplyAnyway`). */
+  validate?: (values: Record<string, unknown>) => Promise<string[] | null | undefined | void> | string[] | null | undefined | void;
+  /** Let the person apply although `validate` found problems (a second button, "Apply anyway"). Default: they cannot. */
+  allowApplyAnyway?: boolean;
+  /** Run-time repair, off unless set: when Apply fails the card shows the plain error and the toolkit sends the error text (never data)
+   *  back to the model for a corrected proposal, which arrives as a new card (never applied by itself). Bounded by the assistant's `apply_repair_rounds`. */
+  onError?: "repair";
+  /** Other things the card offers beside Apply, shown as links (for example "Edit first"). */
+  secondary?: { label: string; run: (values: Record<string, unknown>) => Promise<void> | void }[];
 }
 
 export interface Proposal {

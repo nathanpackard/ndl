@@ -76,6 +76,48 @@ Plug your own steps in with `Assistant(...)` arguments; never fork the engine (`
 
 Every hook may be async, and a failing one never breaks the conversation (except `on_edit`, which stops that edit).
 
+## Proposals the framework checks (2.61)
+
+A smaller model proposes things that do not work. The framework, not the person, catches that:
+
+- A proposal that fails its check is sent back to the model, in the same turn, with the exact problem
+  (`repair_rounds`, default 2, 0 is off), before any card is shown. Each round is the audit event
+  `assistant.repair` (action, round; no content) and its cost is in the turn's.
+- If it is still wrong, the card shows the problem and Apply is off (`allowApplyAnyway: true` lets the person override).
+- Write the check once, on the app's server, and use it twice: as `proposal_checks` (the repair loop) and from the
+  action's `validate` (the card):
+
+```python
+def check_resize(values):                      # server: (values) -> list of problems, or nothing
+    problems = []
+    if values.get("shape") not in ("square", "wide"): problems.append("shape must be square or wide.")
+    if not 16 <= int(values.get("size", 0)) <= 4096: problems.append("size must be between 16 and 4096.")
+    return problems
+assistant = Assistant(..., proposal_checks={"resize": check_resize}, repair_rounds=2)
+```
+
+```ts
+const resize: Action = { name: "resize", description: "Resize the picture.", fields: { shape: "square or wide", size: "pixels" },
+  describe: (v) => `Make it ${v.shape}, ${v.size} px`, run: (v) => api.resize(v),
+  validate: async (v) => (await api.check("resize", v)).problems,       // asks the same server check
+  secondary: [{ label: "Edit first", run: (v) => openEditor(v) }] };
+```
+
+- **When Apply fails at run time** (opt in with `onError: "repair"` on the action): the card shows the plain error, and the
+  toolkit sends the error text (never data) back: "Applying that failed: <error>. Propose a corrected version, or tell the
+  person plainly why it cannot work." The corrected proposal is a new card; the person still presses Apply. The server
+  counts the rounds (`Assistant(apply_repair_rounds=1)`, 0 is off; the person's next message starts the count again) and
+  records `assistant.repair` with `kind: "apply"`:
+
+```ts
+const convolve: Action = { name: "convolve", description: "Convolve two arrays.", fields: { code: "Python" },
+  describe: () => "Run the convolution", run: (v) => api.runProgram(v.code),   // throws the program's error text
+  validate: async (v) => (await api.check("convolve", v)).problems, onError: "repair" };
+```
+
+- **Prefer typed operations with named choices to free code**: a model can get "shape: square or wide" right far more
+  often than a program. Offer free code only when nothing typed fits, and check it with `validate`.
+
 ## Grown from Bugalug's own assistant (2.6)
 
 - Refused commands come with the way that works (`shell.command_hint`; `FilesPolicy(hints=[((names,), text)])` adds yours).

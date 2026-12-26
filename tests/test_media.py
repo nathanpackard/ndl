@@ -46,15 +46,15 @@ class Media(unittest.TestCase):
         self.addCleanup(patch.stop)
         return TestClient(make_app(media=host))
 
-    def test_the_app_declares_only_pictures_and_no_voices(self):
+    def test_the_app_declares_pictures_video_and_3d_but_no_voices(self):
         answers = json.loads((ROOT / "bugalug.json").read_text())["toolkits"]["media-studio"]["answers"]
-        self.assertEqual(answers["kinds"], ["pictures", "changes to a picture"])
+        self.assertEqual(answers["kinds"], ["pictures", "changes to a picture", "video", "putting clips together", "depth and 3D from a picture"])
         self.assertIs(answers["voices"], False)
 
-    def test_only_the_models_for_images_are_offered(self):
+    def test_the_models_for_the_declared_kinds_are_offered(self):
         client = self.client(Host())
         got = client.get("/api/media").json()
-        self.assertEqual([m["model"] for m in got["models"]], ["pics"])
+        self.assertEqual([m["model"] for m in got["models"]], ["pics", "movies"])
         self.assertEqual(got["models"][0]["kinds"], ["image", "image-edit"])
 
     def test_no_models_on_the_computer_says_so_with_an_empty_list(self):
@@ -72,13 +72,13 @@ class Media(unittest.TestCase):
         reply = client.post("/api/media/jobs", json={"kind": "image", "model": "pics", "prompt": "a cat"})
         self.assertEqual(reply.status_code, 503)
 
-    def test_an_image_job_is_passed_to_the_host_and_video_is_refused(self):
+    def test_an_image_job_is_passed_to_the_host_and_a_kind_not_declared_is_refused(self):
         host = Host()
         client = self.client(host)
         reply = client.post("/api/media/jobs", json={"kind": "image", "model": "pics", "prompt": "a cat"})
         self.assertEqual(reply.status_code, 200, reply.text)
         self.assertEqual(host.asked[-1]["prompt"], "a cat")
-        self.assertEqual(client.post("/api/media/jobs", json={"kind": "video", "model": "movies", "prompt": "x"}).status_code, 403)
+        self.assertEqual(client.post("/api/media/jobs", json={"kind": "speech", "model": "voices", "prompt": "x"}).status_code, 403)
 
     def test_a_picture_to_edit_is_brought_in_through_the_toolkit(self):
         host = Host()

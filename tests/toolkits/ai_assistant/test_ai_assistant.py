@@ -789,6 +789,43 @@ class OtherModels(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.assistant(model, features=("dancing",))
 
+    def offered(self, policy=None, **more):
+        model = FakeModel([said("ok")])
+        a = Assistant("test-app", workdir=lambda: self.root, records=Records(lambda: self.root / ".state"),
+                      policy=policy or FilesPolicy(root=lambda: self.root), prompt=lambda c: "",
+                      provider_factory=lambda name: model, usage_log=lambda: self.home / "usage.jsonl", **more)
+        return sorted(t["name"] for t in a.offered_tools())
+
+    def test_an_editable_policy_offers_the_file_tools_as_before(self):
+        self.assertEqual(self.offered(), ["Edit", "Glob", "Grep", "Read", "Write"])
+
+    def test_a_read_only_policy_offers_no_tool_that_writes(self):
+        self.assertEqual(self.offered(FilesPolicy(root=lambda: self.root, read_only=True)), ["Glob", "Grep", "Read"])
+
+    def test_a_tool_the_app_disallows_is_not_offered(self):
+        self.assertEqual(self.offered(disallowed=("Write", "Grep")), ["Edit", "Glob", "Read"])
+
+    def test_a_read_only_policy_still_refuses_an_edit_that_is_tried(self):
+        policy = FilesPolicy(root=lambda: self.root, read_only=True)
+        got = asyncio.run(policy.decide(SimpleNamespace(mode="default"), "Write", {"file_path": str(self.root / "x.md"), "content": "no"}, None))
+        self.assertEqual(type(got).__name__, "Deny")
+
+    def test_the_disallowed_and_read_only_tools_are_kept_from_claude_code_too(self):
+        seen = []
+
+        def factory(options):
+            seen.append(options)
+            raise RuntimeError("stop here")
+        a = self.assistant(FakeModel(), disallowed=("Grep",), client_factory=factory)
+        a.policy.read_only = True
+        conv = a.conversation("c1")
+        try:
+            asyncio.run(conv.ensure_client())
+        except RuntimeError:
+            pass
+        self.assertTrue(seen)
+        self.assertTrue({"Grep", "Edit", "Write", "MultiEdit", "NotebookEdit"} <= set(seen[0]["disallowed_tools"]))
+
     def test_the_api_serves_one_assistant_per_folder_only_to_this_computer(self):
         made = []
 
@@ -2282,3 +2319,122 @@ class UnloadingModels(unittest.TestCase):
         self.assertEqual(ollama_mod.unload_all(f"http://127.0.0.1:{srv.server_port}"), ["big:1", "small:2"])
         self.assertEqual(asked, [{"model": "big:1", "keep_alive": 0}, {"model": "small:2", "keep_alive": 0}])
         self.assertEqual(ollama_mod.unload_all("http://127.0.0.1:1"), [])
+
+
+BAD = '```action\n{"do": "run", "code": "print(("}\n```'
+GOOD = '```action\n{"do": "run", "code": "print(1)"}\n```'
+
+
+def proposal_check(values):
+    return ["The program does not compile: unexpected end."] if values.get("code") == "print((" else None
+
+
+class Repair(Base):
+    """Proposals the framework checks: a failing proposal goes back to the model (bounded), audited, its cost counted."""
+
+    def make(self, **kw):
+        self.audited = []
+        return Assistant("test-app", workdir=lambda: self.root, records=Records(lambda: self.root / ".state", logs=lambda: self.root / "logs"),
+                         policy=self.policy, prompt=lambda c: "", name="Chef", client_factory=FakeClient,
+                         usage_log=lambda: self.home / "usage.jsonl", model_for=lambda mode: "sonnet",
+                         audit=lambda event, **f: self.audited.append((event, f)), **kw)
+
+    def talk(self, a, *scripts):
+        FakeClient.scripts = [list(s) for s in scripts]
+        conv = a.conversation("c1")
+        seen = []
+        q = conv.subscribe()
+        self.run_turns(conv, "make it")
+        while not q.empty():
+            seen.append(q.get_nowait())
+        return conv, seen
+
+    def test_a_failing_proposal_is_sent_back_once_and_the_fix_is_what_the_person_sees(self):
+        a = self.make(proposal_checks={"run": proposal_check})
+        conv, seen = self.talk(a, [("text", BAD), ("result", 0.1)], [("text", GOOD), ("result", 0.2)])
+        queries = FakeClient.made[0].queries
+        self.assertEqual(len(queries), 2)
+        self.assertIn("Your proposal (run) has this problem:", queries[1])
+        self.assertIn("does not compile", queries[1])
+        self.assertIn("Fix it and propose again", queries[1])
+        self.assertEqual([e for e, f in self.audited], ["assistant.repair"])
+        self.assertEqual(self.audited[0][1], {"conversation": "c1", "action": "run", "kind": "check", "round": 1})
+        self.assertEqual([e["type"] for e in seen].count("done"), 1)
+        self.assertEqual(seen[-1]["type"], "done")
+        self.assertAlmostEqual(seen[-1]["cost"], 0.3)        # both rounds are in the turn's cost
+        self.assertTrue(any(e.get("repair") == 1 for e in seen))
+
+    def test_a_proposal_that_never_passes_is_tried_the_rounds_then_left_for_the_card(self):
+        a = self.make(proposal_checks={"run": proposal_check}, repair_rounds=2)
+        conv, seen = self.talk(a, *[[("text", BAD), ("result", 0.1)]] * 3)
+        self.assertEqual(len(FakeClient.made[0].queries), 3)
+        self.assertEqual([f["round"] for e, f in self.audited], [1, 2])
+        self.assertEqual(seen[-1]["type"], "done")
+        last = [e for e in conv.record["turns"][-1]["events"] if e["type"] == "text"][0]["text"]
+        self.assertIn("print((", last)                     # the card is shown (with its problem, by the page)
+
+    def test_zero_rounds_turns_it_off_and_a_passing_proposal_costs_nothing_extra(self):
+        a = self.make(proposal_checks={"run": proposal_check}, repair_rounds=0)
+        self.talk(a, [("text", BAD), ("result", 0.1)])
+        self.assertEqual(len(FakeClient.made[0].queries), 1)
+        self.assertEqual(self.audited, [])
+        b = self.make(proposal_checks={"run": proposal_check})
+        self.talk(b, [("text", GOOD), ("result", 0.1)])
+        self.assertEqual(len(FakeClient.made[1].queries), 1)
+        self.assertEqual(self.audited, [])
+
+    def test_no_checks_means_nothing_changes_and_a_failing_check_is_not_a_problem(self):
+        a = self.make()
+        self.talk(a, [("text", BAD), ("result", 0.1)])
+        self.assertEqual(len(FakeClient.made[0].queries), 1)
+        def boom(values):
+            raise RuntimeError("x")
+        b = self.make(proposal_checks={"run": boom})
+        self.talk(b, [("text", BAD), ("result", 0.1)])
+        self.assertEqual(len(FakeClient.made[1].queries), 1)
+
+    def test_an_async_check_works(self):
+        async def acheck(values):
+            return proposal_check(values)
+        a = self.make(proposal_checks={"run": acheck})
+        self.talk(a, [("text", BAD), ("result", 0.1)], [("text", GOOD), ("result", 0.1)])
+        self.assertEqual(len(FakeClient.made[0].queries), 2)
+
+
+class ApplyRepair(Repair):
+    """Run-time repair: a failed Apply goes back to the model (text only), bounded by the server, audited, never auto-applied."""
+
+    def send_failed(self, client, cid, error="boom (line 33)"):
+        return client.post(f"/api/assistant/conversations/{cid}/send", json={"text": "", "apply_failed": error, "action": "run"})
+
+    def test_a_failed_apply_is_sent_back_with_its_error_text_bounded_and_audited(self):
+        a = self.make(apply_repair_rounds=1)
+        app = FastAPI()
+        app.include_router(router(a))
+        client = TestClient(app)
+        self.assertEqual(client.get("/api/assistant").json()["apply_repair_rounds"], 1)
+        FakeClient.scripts = [[("text", GOOD), ("result", 0.2)]]
+        self.assertEqual(self.send_failed(client, "c1").json()["state"], "started")
+        conv = a.conversation("c1")
+        async def settle():
+            while conv.busy:
+                await asyncio.sleep(0.01)
+        asyncio.run(settle())
+        q = FakeClient.made[0].queries[0]
+        self.assertIn("Applying that failed: boom (line 33).", q)
+        self.assertIn("tell the person plainly why it cannot work", q)
+        self.assertEqual(self.audited, [("assistant.repair", {"conversation": "c1", "action": "run", "kind": "apply", "round": 1})])
+        self.assertEqual(conv.record["turns"][-1]["cost"], 0.2)                  # (its cost is counted like any turn's)
+        self.assertEqual(self.send_failed(client, "c1").json()["state"], "refused")   # rounds spent: the error stays on the card
+        self.assertEqual(len(self.audited), 1)
+        client.post("/api/assistant/conversations/c1/send", json={"text": "again please"})   # the person's own message starts the count again
+        asyncio.run(settle())
+        FakeClient.scripts = [[("text", GOOD), ("result", 0.1)]]
+        self.assertEqual(self.send_failed(client, "c1").json()["state"], "started")
+
+    def test_zero_rounds_is_off(self):
+        a = self.make(apply_repair_rounds=0)
+        app = FastAPI()
+        app.include_router(router(a))
+        self.assertEqual(self.send_failed(TestClient(app), "c1").json()["state"], "refused")
+        self.assertEqual(FakeClient.made, [])
