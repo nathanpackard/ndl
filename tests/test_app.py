@@ -93,6 +93,51 @@ class AssistantLimits(unittest.TestCase):
         self.assertFalse(names & {"Edit", "Write", "MultiEdit", "NotebookEdit"}, names)
         self.assertTrue({"Edit", "Write"} <= set(assistant.disallowed))
 
+    def test_code_is_proposed_as_an_action_never_left_in_prose(self):
+        from server import assistant, engine
+        prompt = make_assistant(None).prompt(None)
+        for words in ("ALWAYS proposed as an action block", "no ndl.load", "no image names or paths in code",
+                      "`volume` (the image on screen) and `reference`", "Never invent a second image", "REPLACES the image on screen"):
+            self.assertIn(words, prompt)
+        # the examples in the prompt are real action blocks and the programs in them run
+        import numpy as np
+        for example in (assistant.EXAMPLE_TWO, assistant.EXAMPLE_NEW):
+            self.assertIn(json.dumps(example), prompt)   # inside an ```action block, as JSON
+        rgb = np.random.default_rng(0).integers(0, 255, (16, 20, 3)).astype(np.uint8)
+        for second in (np.ones((3, 3), np.uint8), np.ones((3, 3, 3), np.uint8), None):
+            scope = {"np": np, "volume": rgb, "reference": second}
+            exec(assistant.EXAMPLE_TWO, scope)
+            self.assertEqual(scope["result"].shape, rgb.shape)
+        scope = {"np": np, "volume": rgb, "reference": None}
+        exec(assistant.EXAMPLE_NEW, scope)
+        self.assertEqual(scope["result"].dtype, np.uint8)
+        # the functions it may use are the module's own, and all of them are listed
+        names = assistant.function_names()
+        if engine.ndl is None:
+            self.assertEqual(names, [])
+        else:
+            self.assertTrue(names)
+            for name in names:
+                self.assertTrue(hasattr(engine.ndl, name), name)
+                self.assertIn(f"ndl.{name}(", prompt)
+            self.assertNotIn("ndl.load(", prompt.replace("no ndl.load", ""))
+            self.assertIn("ndl has no others", prompt)
+
+    def test_python_in_prose_is_sent_back_to_be_proposed(self):
+        from server.assistant import code_in_prose
+        said = lambda text: {"events": [{"type": "text", "text": text}]}
+        fenced = "Here:\n```python\nresult = volume\n```"
+        self.assertIn("nothing to Apply", code_in_prose(None, said(fenced)).again)
+        self.assertIsNone(code_in_prose(None, said(fenced + '\n```action\n{"do": "python", "code": "result = volume"}\n```')))
+        self.assertIsNone(code_in_prose(None, said("```cpp\nndl::convolve(a, b);\n```")))
+        self.assertIs(make_assistant(None).after_turn, code_in_prose)
+
+    def test_the_runtime_assistant_has_no_helpers_or_skills(self):
+        assistant = make_assistant(None)
+        self.assertNotIn("team", assistant.features)
+        for tool in ("Agent", "Task", "Skill"):
+            self.assertNotIn(tool, assistant.policy.allowed_tools)
+
     def test_the_helper_is_for_looking_up_headers_not_for_the_apps_operations(self):
         from server.toolkits.ai_assistant import team
         crew = team.load(Path(tempfile.mkdtemp()), Path(__file__).resolve().parent.parent / "team")
