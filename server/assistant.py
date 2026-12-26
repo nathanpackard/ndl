@@ -4,12 +4,16 @@ It works on the folder the person has open in the app: it reads it, and proposes
 With no folder open it has a scratch folder holding a copy of ndl's headers, to read, and can edit nothing.
 It never sees the app's code."""
 
+import json
+import re
 import shutil
 import tempfile
 from pathlib import Path
 
 from server import engine, sandbox
 from server.toolkits.ai_assistant import Assistant, FilesPolicy, Records, Settings, on_folder
+from server.toolkits.ai_assistant.engine import FEATURES
+from server.toolkits.ai_assistant.hooks import Verdict
 
 ROOT = Path(__file__).resolve().parent.parent
 # the library it explains: what's copied for it to read
@@ -63,6 +67,83 @@ a 4D array [w, z, y, x]. print() anything you want to read back. Write the whole
 "code" value, as one JSON string with \\n between lines. Don't only describe code the person asked you to run.
 For color, make the LAST axis 3 (red, green, blue): (height, width, 3) or (depth, height, width, 3)."""
 
+# a program that needs the second image, as the assistant should propose it (tests run it with NumPy alone)
+EXAMPLE_TWO = """\
+if reference is None:
+    print("No second image chosen: choose it in the second image box above the editor, then Run.")
+    result = volume
+else:
+    a = volume.astype(np.float64)
+    k = reference.astype(np.float64)
+    colour = a.ndim >= 3 and a.shape[-1] == 3
+    if colour and k.ndim == a.ndim and k.shape[-1] == 3:
+        k = k.mean(axis=-1)
+    space = a.shape[:-1] if colour else a.shape
+    if k.ndim != len(space):
+        raise ValueError(f"The second image has {k.ndim} axes; this one has {len(space)} (not counting colour).")
+    k = k / (k.sum() or 1.0)
+    spectrum = np.fft.rfftn(k, s=space)
+    axes = tuple(range(len(space)))
+    blurred = np.stack([np.fft.irfftn(np.fft.rfftn(a[..., c], axes=axes) * spectrum, s=space, axes=axes)
+                        for c in range(3)], axis=-1) if colour else np.fft.irfftn(np.fft.rfftn(a) * spectrum, s=space)
+    result = np.clip(blurred, 0, 255).astype(np.uint8)
+print("convolved with the second image, as a normalised kernel (circular edges)")
+"""
+
+# 'make that into a new image', after the first: only the result changes
+EXAMPLE_NEW = """\
+result = np.clip(volume.astype(np.float64) / (volume.max() or 1) * 255, 0, 255).astype(np.uint8)
+"""
+
+
+def block(title, code):
+    """The action block as it is written in a reply (the code is one JSON string, lines joined by \\n)."""
+    return "```action\n" + json.dumps({"do": "python", "title": title, "code": code}) + "\n```"
+
+
+RULES = f"""
+
+Rules for code, with no exceptions:
+- Code the person should run is ALWAYS proposed as an action block (below), never put in the prose of your reply
+  and never in a ```python block: a ```python block in prose has no Apply button, so nothing happens and the person is
+  left with nothing. Code in prose is only for explaining C++.
+- The only images in code are `volume` (the image on screen) and `reference` (the second image the person chose).
+  There is no ndl.load, no file access, no image names or paths in code: the sandbox has no files and `ndl` has only
+  the functions listed below, nothing else. If you aren't sure a function exists, write the same in NumPy.
+- A request about two images ("convolve the two images", "subtract one from the other", "blend") needs `reference`.
+  The person chooses it, not you: say in a sentence that they pick the second image in the "second image" box above
+  the editor that opens when they press Apply (it lists the other open images), then press Run. Start the code with
+  a check that `reference` is not None, printing that to choose it, as in the example. Never invent a second image.
+  If the two images can't be combined as asked (a 3D volume with a 2D picture), say so instead of forcing it.
+- What Apply does for a python action: the code opens in the script editor to be read; the person presses Run
+  there. The `result` then REPLACES the image on screen (Undo brings the old one back). For a new image that keeps the
+  original, they first use Image ▸ "Duplicate this image" (the copy becomes the one you work on), or you tell them
+  to Undo afterwards. Say which when it matters.
+
+A program that needs the second image (here a convolution; the editor's second image box fills `reference`):
+{block("convolve with the second image", EXAMPLE_TWO)}
+
+"Make that into a new image" (or any further change of the same result) is another action block with the whole
+program, not a description:
+{block("scale to 0-255 as a new picture", EXAMPLE_NEW)}"""
+
+
+def function_names():
+    """The functions of the Python `ndl` module the assistant may use: the bindings' own groups, or [] if not built."""
+    return [n for names in engine.ndl.groups.values() for n in names] if engine.ndl is not None else []
+
+
+def code_in_prose(conv, turn):
+    """After a turn: a ```python block with no action block means the person was left with nothing to Apply:
+    ask for one more round, in which the program is proposed as the action it should have been."""
+    text = "".join(e.get("text", "") for e in turn.get("events", []) if e.get("type") == "text")
+    if re.search(r"```(?:python|py)\b", text) and not re.search(r"```action\b", text):
+        return Verdict(again="You put Python in your reply as a ```python block, so there was nothing to Apply. Propose "
+                             "that same program now as one ```action block with \"do\": \"python\" and the whole program in "
+                             "its \"code\" value (only `volume`, `reference` and the real ndl functions), and say in a "
+                             "sentence what it does and what to press.",
+                       shown="The code wasn't proposed as an action: proposing it now.")
+
 OPTIONS = """
 
 When the person asks what you can do or what the options are, or their request is vague, tell them: the kinds
@@ -93,6 +174,7 @@ def reference():
     for group in groups:
         lines.append(f"{group['title']} (for example: \"{group['example']}\")")
         lines += [f"- ndl.{f}" for f in group["functions"]]
+    lines.append("These are all of ndl's Python functions; ndl has no others (no load, no save, no file functions).")
     lines.append("The viewer's controls:")
     lines += [f"- {line}" for line in engine.VIEWER]
     return "\n".join(lines)
@@ -146,13 +228,15 @@ def make_assistant(context):
             root=lambda: folder,
             editable=lambda rel, mode: bool(context) and editable(rel),
             # no web search or fetch: image files can be private (medical scans)
-            allowed_tools=("TodoWrite", "Agent", "Task", "Skill"),
+            # (no helpers or skills: the one helper only looked up headers, which the assistant can do itself; it caused stalls)
+            allowed_tools=("TodoWrite",),
             noun="folder",
         ),
-        prompt=lambda conv: PROMPT + ("" if context else API + NO_FOLDER) + (PYTHON + reference() + OPTIONS if sandbox.missing() is None else
+        prompt=lambda conv: PROMPT + ("" if context else API + NO_FOLDER) + (PYTHON + RULES + reference() + OPTIONS if sandbox.missing() is None else
                                        f"\nYou can't run other code here: {sandbox.missing()}. Say so when asked."),
         providers=("ollama", "claude", "anthropic", "google", "openai"),
         disallowed=WRITING,
+        features=tuple(f for f in FEATURES if f != "team"), after_turn=code_in_prose,
         tiers=TIERS, shipped_team=ROOT / "team",
         preferred=("claude:", "anthropic:", "google:", "openai:", "ollama:"),
         # the shared ways of every app's assistant (toolkit 2.8)
