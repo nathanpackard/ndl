@@ -166,6 +166,7 @@ export function App() {
 
   useEffect(() => {
     api.GET("/api/media-access").then(({ data }) => setMediaWhy(data && !data.allowed ? data.why : "")).catch(() => setMediaWhy(""));
+    readOverview().then(setOverview); // the assistant needs the picture models before any dialog was opened
   }, []);
 
   useEffect(() => {
@@ -296,7 +297,7 @@ export function App() {
     setMaking({ job, wish });
   };
 
-  // What the assistant may propose: ndl's operations, plus the picture-making jobs (read fresh each time, like the media menu)
+  // What the assistant may propose: ndl's operations, plus the picture-making jobs (with the models read when the page opened, and again by the media menu)
   const currentImage = images.find((i) => i.id === current);
   const actions = [
     ...operations(run, info?.python, draft),

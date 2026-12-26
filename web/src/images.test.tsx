@@ -223,6 +223,11 @@ describe("who may make pictures", () => {
     await expect(edit.run({ words: "x" })).rejects.toThrow("Sign in");
   });
 
+  it("doesn't claim there are no models while it is still asking", () => {
+    const make = makePictureAction(async () => {}, () => null);
+    expect(String(make.describe?.({ words: "a dog" }))).toContain("Still asking");
+  });
+
   it("proposes the picture when nothing says no", () => {
     const make = makePictureAction(async () => {}, overview, () => "");
     expect(String(make.describe?.({ words: "a dog" }))).toContain("Make a new picture");

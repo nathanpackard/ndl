@@ -7,8 +7,10 @@ import { editProblem } from "./images";
 /** Words saying why this person may not make pictures here (from `access.may("media")`), or "" when they may. */
 type NotAllowed = () => string;
 
-/** What the host has for making pictures, read fresh when an action is proposed or run. */
+/** What the host has for making pictures (null while it is being asked), looked at when an action is proposed or run. */
 type Overview = () => MediaOverview | null | "off";
+
+const STILL_ASKING = "Still asking this computer which picture models it has: ask again in a moment.";
 
 const pictureModels = (overview: Overview) =>
   overview() && overview() !== "off" ? overview().models.filter((m) => m.kinds.includes("image")) : [];
@@ -25,6 +27,7 @@ export function makePictureAction(make: (wish: Wish) => Promise<void>, overview:
         if (notAllowed()) throw new Error(notAllowed());
         const words = String(v.words ?? "").trim();
         if (!words) throw new Error("There's nothing to make: say what picture to make, in a few words.");
+        if (overview() === null) throw new Error(STILL_ASKING);
         const models = pictureModels(overview);
         if (!models.length) throw new Error("This computer has no picture models to make pictures with. Ask the creator to allow pictures for this app in Bugalug, then try again.");
         return `Make a new picture: "${words}" (on ${models.length === 1 ? models[0].model : `one of ${models.length} picture models`}). It will open as a new image when it's done.`;
@@ -57,6 +60,7 @@ export function editPictureAction(make: (wish: Wish) => Promise<void>, overview:
         if (!words) throw new Error("There's nothing to change: say what to change the picture by, in a few words.");
         const problem = editProblem(image());
         if (problem) throw new Error(problem);
+        if (overview() === null) throw new Error(STILL_ASKING);
         const models = overview() && overview() !== "off" ? overview().models.filter((m) => m.kinds.includes("image-edit")) : [];
         if (!models.length) throw new Error("This computer has no picture models that can change a picture. Ask the creator to allow picture changes for this app in Bugalug, then try again.");
         return `Change the open picture: "${words}" (on ${models[0].model}). The changed picture will open as a new image.`;

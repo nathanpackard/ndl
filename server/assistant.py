@@ -70,6 +70,12 @@ of thing below in plain words, each with an example they could say, and the view
 looking around. Offer a few as choices. Don't list function names unless they want them."""
 
 
+NO_FOLDER = """
+
+You can't create or change any file here, so don't try. To make a new picture from words (a robot, a dog, a
+photograph), propose the "make-picture" operation; don't write code for it: Python here can't use picture models."""
+
+
 def reference():
     """The functions and viewer controls the assistant can tell about, made from what's really there."""
     groups = engine.options()
@@ -124,7 +130,7 @@ def make_assistant(context):
             allowed_tools=("TodoWrite", "Agent", "Task", "Skill"),
             noun="folder",
         ),
-        prompt=lambda conv: PROMPT + ("" if context else API) + (PYTHON + reference() + OPTIONS if sandbox.missing() is None else
+        prompt=lambda conv: PROMPT + ("" if context else API + NO_FOLDER) + (PYTHON + reference() + OPTIONS if sandbox.missing() is None else
                                        f"\nYou can't run other code here: {sandbox.missing()}. Say so when asked."),
         providers=("ollama", "claude", "anthropic", "google", "openai"),
         tiers=TIERS, shipped_team=ROOT / "team",

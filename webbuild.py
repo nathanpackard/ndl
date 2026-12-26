@@ -7,10 +7,12 @@ from pathlib import Path
 
 WEB = Path(__file__).resolve().parent / "web"
 STAMP = WEB / "dist" / ".built"  # which sources web/dist/ was built from
+VITE = WEB / "node_modules" / ".bin" / "vite"
+PACKAGES_STAMP = WEB / "node_modules" / ".packages-stamp"  # which package.json + lock the packages were installed from
 
 
 def digest():
-    files = [WEB / "index.html", WEB / "package.json", WEB / "vite.config.ts",
+    files = [WEB / "index.html", WEB / "package.json", WEB / "vite.config.ts", *WEB.glob("package-lock.json"),
              *(f for f in (WEB / "src").rglob("*") if f.is_file())]
     h = hashlib.sha256()
     for f in sorted(files):
@@ -18,10 +20,31 @@ def digest():
     return h.hexdigest()
 
 
+def packages_digest():
+    h = hashlib.sha256()
+    for name in ("package.json", "package-lock.json"):
+        f = WEB / name
+        h.update(name.encode() + b"\0" + (f.read_bytes() if f.is_file() else b"") + b"\0")
+    return h.hexdigest()
+
+
+def packages_current():
+    """True when npm install has nothing to do: vite is there and package.json/package-lock.json are as at the
+    last install (packages found with no record of one are taken as current, and recorded). Sources don't matter,
+    so a check, which has no network, only runs the build."""
+    if not VITE.exists():
+        return False
+    if not PACKAGES_STAMP.is_file():
+        PACKAGES_STAMP.write_text(packages_digest())
+        return True
+    return PACKAGES_STAMP.read_text() == packages_digest()
+
+
 def build(strict=False):
     """True if web/dist/ now matches the sources; False if there's no npm to build with, or (unless strict)
     if the build failed: starting the app mustn't depend on it, since the plain page works without it.
-    A package that can't be fetched doesn't stop a build with the ones already installed."""
+    npm install runs only when the packages are missing or package.json/package-lock.json changed; a package
+    that can't be fetched doesn't stop a (non-strict) build with the ones already installed."""
     npm = shutil.which("npm")
     if not npm:
         return False
@@ -29,10 +52,17 @@ def build(strict=False):
     if STAMP.is_file() and STAMP.read_text() == wanted and (WEB / "dist" / "index.html").is_file():
         return True
     try:
-        if subprocess.run([npm, "install", "--no-audit", "--no-fund"], cwd=WEB).returncode:
-            if not (WEB / "node_modules" / ".bin" / "vite").exists():
+        if not packages_current():
+            install = subprocess.run([npm, "install", "--no-audit", "--no-fund"], cwd=WEB).returncode
+            if install and strict:
+                raise OSError("the web page's packages are not installed in this environment: "
+                              "start the app once (its prepare step installs them)")
+            if install and not VITE.exists():
                 raise OSError("the web page's packages couldn't be installed")
-            print("Some of the web page's packages couldn't be installed; building with those already here.", flush=True)
+            if install:
+                print("Some of the web page's packages couldn't be installed; building with those already here.", flush=True)
+            else:
+                PACKAGES_STAMP.write_text(packages_digest())
         subprocess.run([npm, "run", "build"], cwd=WEB, check=True)
     except (OSError, subprocess.CalledProcessError) as e:
         if strict:
