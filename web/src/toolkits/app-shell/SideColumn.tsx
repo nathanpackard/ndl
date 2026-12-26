@@ -1,5 +1,5 @@
 // SideColumn: the left column every app and Bugalug's own pages share: a Menu tab (the places), an assistant tab (children), collapse/expand remembered under the caller's key,
-// and on a phone a bottom bar that opens it as a sheet (Escape closes). The same classes and rules as sidecolumn.js, which builds it for Bugalug's plain pages.
+// and on a phone a bottom bar that opens it as a sheet (Escape closes).
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { Nav, type Place } from "./Nav";
 import { Tabs } from "./Tabs";

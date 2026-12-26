@@ -1,0 +1,17 @@
+/* ai-assistant, ask mode. Uses the page's colours when it has them (--ink, --muted, --line, --panel, --accent, --accent-ink, --code). */
+.ai-ask { display: flex; flex-direction: column; min-height: 0; color: var(--ink, var(--fg, #22201c)); font: 15px/1.5 system-ui, sans-serif; }
+.ai-ask-note { margin: 0; padding: 8px 12px 0; color: var(--muted, #6d675d); }
+.ai-ask-log { flex: 1 1 auto; min-height: 80px; overflow-y: auto; overflow-x: hidden; padding: 12px; min-width: 0; overflow-wrap: anywhere; }
+.ai-ask-turn { margin-bottom: 14px; min-width: 0; }
+.ai-ask-say { margin: 6px 0; white-space: pre-wrap; }
+.ai-ask-you { margin-bottom: 8px; padding: 8px 12px; border-radius: 8px; white-space: pre-wrap; background: var(--code, rgba(127, 127, 127, 0.1)); }
+.ai-ask-link { display: inline-block; margin-right: 8px; padding: 12px 0; min-height: 44px; box-sizing: border-box; color: var(--accent, #8a5a2b); }
+.ai-ask-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.ai-ask-form { border-top: 1px solid var(--line, #ddd6c8); padding: 10px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.ai-ask-form textarea { width: 100%; box-sizing: border-box; min-height: 44px; font: inherit; padding: 8px; border-radius: 6px; border: 1px solid var(--line, #ddd6c8); background: var(--bg, #fff); color: inherit; resize: vertical; }
+.ai-ask-btn { font: inherit; min-height: 44px; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line, #ddd6c8); background: var(--panel, transparent); color: inherit; cursor: pointer; }
+.ai-ask-primary { background: var(--accent, #8a5a2b); color: var(--accent-ink, #fff); border-color: var(--accent, #8a5a2b); }
+.ai-ask-btn:disabled { opacity: .5; cursor: default; }
+.ai-ask-actions { justify-content: flex-end; }
+.ai-ask-suggest { margin: 0 0 12px; }
+.ai-ask-over { font-size: 13px; color: var(--muted, #6d675d); }

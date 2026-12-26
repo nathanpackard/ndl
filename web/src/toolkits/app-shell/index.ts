@@ -9,5 +9,6 @@ export { Docked } from "./Docked";
 export { Home, type HomeItem, type HomeProps } from "./Home";
 export { Tabs, type TabItem } from "./Tabs";
 export { Nav, type Place } from "./Nav";
+export { RailNav, type RailItem, type RailNavProps } from "./RailNav";
 export { SideColumn, type SideColumnProps } from "./SideColumn";
 export { SettingsPage, SettingsSection, WhoBadge, Meter, KeepsCard, sizeWords, type Who, type SettingsSectionProps, type MeterProps, type KeepsRow } from "./Settings";

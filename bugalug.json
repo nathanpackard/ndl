@@ -32,16 +32,16 @@
       ]
     },
     "app-shell": {
-      "version": "1.3.1",
+      "version": "1.4.2",
       "scope": "builtin",
-      "hash": "b93c3c98e204b7ae",
+      "hash": "47fcf79861dc65a2",
       "answers": {},
       "python": []
     },
     "ai-assistant": {
-      "version": "2.56.1",
+      "version": "2.57.0",
       "scope": "builtin",
-      "hash": "1e309c8ed6921e00",
+      "hash": "4a4b8f134b36b831",
       "answers": {
         "name": "Assistant",
         "models": [
@@ -96,9 +96,9 @@
       "python": []
     },
     "folders": {
-      "version": "1.0.0",
+      "version": "1.0.1",
       "scope": "builtin",
-      "hash": "575b5da321420a46",
+      "hash": "b0241f717b818c37",
       "answers": {},
       "python": []
     }

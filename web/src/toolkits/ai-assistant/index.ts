@@ -7,3 +7,4 @@ export { type ContextBarData } from "./ContextBar";
 export { assistantClient, follow, problem, type AssistantEvent, type ConversationView, type Model, type Overview, type QueueItem, type Team } from "./client";
 export { screenSummary } from "./screen";
 export { WorkList } from "./WorkList";
+export { mountAsk, type AskAnswer, type AskHandle, type AskLink, type AskOptions } from "./ask";

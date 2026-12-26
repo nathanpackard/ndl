@@ -1,4 +1,4 @@
-// Nav: a list of places (sidecolumn.css's .app-nav; Bugalug's plain pages make the same markup with sidecolumn.js). Props in, links out: no routes, no fetching.
+// Nav: a list of places (sidecolumn.css's .app-nav; Bugalug's own pages use the icon rail instead). Props in, links out: no routes, no fetching.
 export interface Place {
   name: string;
   href: string;

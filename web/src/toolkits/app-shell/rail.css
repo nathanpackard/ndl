@@ -1,0 +1,36 @@
+/* app-shell toolkit: the icon rail (RailNav in React, rail.js on Bugalug's plain pages; both make these classes). One narrow strip of items, each an icon: a place (a link) or a panel (a button).
+   Labels sit under the icons for the first visits, appear on hover and keyboard focus, and are always shown in the phone bottom bar. Colours are the page's variables (--panel or --surface, --line, --ink,
+   --accent, --hl). 44px targets; nothing scrolls sideways. A page makes room with body.app-rail-on (rail.js sets it for a fixed rail). */
+.app-rail { display: flex; flex-direction: column; align-items: stretch; gap: 4px; box-sizing: border-box; width: 64px; padding: 8px 4px; background: var(--panel, var(--surface, var(--bg))); border-right: 1px solid var(--line); color: var(--ink); z-index: 25; }
+.app-rail-fixed { position: fixed; left: 0; top: 0; bottom: 0; }
+.app-rail-item { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; box-sizing: border-box; min-width: 44px; min-height: 44px; padding: 6px 2px; border: 1px solid transparent; border-radius: 8px; background: none; color: var(--ink); font: inherit; text-decoration: none; cursor: pointer; opacity: .8; }
+.app-rail-item:hover, .app-rail-item[aria-expanded="true"], .app-rail-item[aria-current="page"], .app-rail-item.on { opacity: 1; background: var(--hl, var(--bg)); }
+.app-rail-item[aria-current="page"], .app-rail-item[aria-expanded="true"], .app-rail-item.on { border-color: var(--accent); }
+.app-rail-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; opacity: 1; }
+.app-rail-item[hidden] { display: none; }
+.app-rail-label { position: absolute; left: calc(100% + 6px); top: 50%; transform: translateY(-50%); padding: 3px 8px; border-radius: 6px; background: var(--ink); color: var(--bg); font-size: 12px; line-height: 1.3; white-space: nowrap; pointer-events: none; opacity: 0; visibility: hidden; z-index: 40; }
+.app-rail-item:hover .app-rail-label, .app-rail-item:focus-visible .app-rail-label { opacity: 1; visibility: visible; }
+.app-rail-labelled .app-rail-label { position: static; transform: none; padding: 0; background: none; color: inherit; font-size: 10px; opacity: 1; visibility: visible; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.app-rail-badge:not(:empty) { position: absolute; top: 1px; right: 2px; min-width: 1.3em; padding: 0 3px; border-radius: 9px; font-size: 11px; line-height: 1.4; text-align: center; background: var(--accent); color: var(--accent-ink, #fff); }
+.app-rail-item.has-update::after, .app-rail-item.urgent::after { content: ""; position: absolute; top: 4px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.app-rail-item.urgent::after { background: var(--warn, #c0392b); }
+/* the places come first, then the panels, a little apart */
+.app-rail a.app-rail-item + button.app-rail-item { margin-top: 8px; }
+/* a panel the rail opens beside the page (a consumer's element with this class; the rail shows and hides it) */
+.app-rail-panel { position: fixed; left: 64px; top: 0; bottom: 0; z-index: 24; display: flex; flex-direction: column; box-sizing: border-box; width: min(420px, calc(100vw - 64px)); background: var(--panel, var(--surface, var(--bg))); border-right: 1px solid var(--line); color: var(--ink); overflow-wrap: anywhere; }
+.app-rail-panel[hidden] { display: none; }
+.app-rail-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.app-rail-panel-body { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+@media (min-width: 701px) { body.app-rail-on { padding-left: 64px; } }
+@media (max-width: 700px) {
+  .app-rail a.app-rail-item + button.app-rail-item { margin-top: 0; }
+  .app-rail, .app-rail-fixed { position: fixed; left: 0; right: 0; top: auto; bottom: 0; width: auto; flex-direction: row; gap: 0; padding: 4px 0 calc(4px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--line); }
+  .app-rail-item { flex: 1 1 0; min-width: 0; min-height: 48px; }
+  .app-rail .app-rail-label { position: static; transform: none; padding: 0; background: none; color: inherit; font-size: 10px; opacity: 1; visibility: visible; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  body.app-rail-on { padding-bottom: calc(64px + env(safe-area-inset-bottom)); overflow-x: hidden; }
+  .app-rail-panel { left: 0; right: 0; top: auto; bottom: calc(60px + env(safe-area-inset-bottom)); width: auto; height: 70vh; border-right: 0; border-radius: 10px 10px 0 0; border-top: 1px solid var(--line); }
+  /* a page's own bottom bar of areas (.app-tabs-bottom): the rail's bar sits above it */
+  body.app-rail-on:has(.app-tabs-bottom) .app-rail-fixed { bottom: 68px; }
+  body.app-rail-on:has(.app-tabs-bottom) { padding-bottom: calc(132px + env(safe-area-inset-bottom)); }
+  body.app-rail-on:has(.app-tabs-bottom) .app-rail-panel { bottom: calc(128px + env(safe-area-inset-bottom)); }
+}
