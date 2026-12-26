@@ -116,6 +116,8 @@ def main():
     except ImportError:
         ndl = None
     scope["ndl"] = ndl
+    if ndl is not None:
+        sys.modules["ndl"] = ndl  # `import ndl` and `from ndl import convolve` get the module that is already defined
     resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
 
     out, error = None, ""
@@ -129,6 +131,8 @@ def main():
     except BaseException as e:  # SystemExit too: it's reported like any other stop
         lines = [f"line {f.lineno}" for f in traceback.extract_tb(e.__traceback__) if f.filename == "your code"]
         error = f"{type(e).__name__}: {e}"[:1000] + (f" ({lines[-1]})" if lines else "")
+        if isinstance(e, ModuleNotFoundError):
+            error = f"ModuleNotFoundError: `{e.name}` isn't available here (only numpy, ndl where it could be built, and Python's standard library)." + (f" ({lines[-1]})" if lines else "")
     head = {"printed": printed.getvalue()[-PRINTED:], "error": error,
             "shape": None if out is None else list(out.shape), "dtype": None if out is None else out.dtype.name}
     reply.write(json.dumps(head).encode() + b"\n")

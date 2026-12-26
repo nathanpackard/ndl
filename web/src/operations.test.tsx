@@ -81,6 +81,17 @@ describe("Apply on a python action", () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it("refuses a program the server's check finds mistakes in, with the plain text, and runs nothing", async () => {
+    const run = vi.fn(async () => {});
+    const check = vi.fn(async () => ["line 4: ndl.convolved does not exist: did you mean ndl.convolve?", "line 5: `sigma` isn't defined"]);
+    const python = operations(run, true, { list: () => IMAGES, pick: async () => "i2", check }).find((a) => a.name === "python")!;
+    await expect(python.run({ title: "two", code: TWO })).rejects.toThrow(/wasn't run:\n- line 4: ndl\.convolved does not exist: did you mean ndl\.convolve\?\n- line 5: `sigma`/);
+    expect(run).not.toHaveBeenCalled();
+    check.mockResolvedValue([]);
+    await python.run({ title: "two", code: TWO, second: "scan.nrrd" });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it("lets the server's shape errors through unchanged", async () => {
     const run = vi.fn(async () => { throw new Error("The second image has 3 axes; this one has 2"); });
     const python = operations(run, true, { list: () => IMAGES, pick: async () => "i2" }).find((a) => a.name === "python")!;

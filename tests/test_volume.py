@@ -246,6 +246,14 @@ except OSError:
         self.assertIn("no network", printed)
         self.assertNotIn("HOME", printed)
 
+    @unittest.skipIf(enginebuild.missing(), "this computer can't build the bindings")
+    def test_harmless_imports_work_and_others_are_refused_plainly(self):
+        reply = self.run_code("import numpy as np\nimport ndl\nfrom ndl import gaussian_blur\nresult = gaussian_blur(volume, 1.0)")
+        self.assertEqual(reply.status_code, 200, reply.text)
+        reply = self.run_code("import scipy\nresult = volume")
+        self.assertEqual(reply.status_code, 400)
+        self.assertIn("`scipy` isn't available here", reply.text)
+
     def test_it_is_stopped(self):
         with self.assertRaisesRegex(ValueError, "stopped after 2"):
             sandbox.run("while True: pass", np.zeros((2, 2), np.uint8), seconds=2)

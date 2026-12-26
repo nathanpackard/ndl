@@ -25,6 +25,8 @@ const program = (code: unknown): string => {
 export interface Others {
   /** The open images other than the current one. */
   list: () => { id: string; name: string }[];
+  /** The mistakes in a program that are certain to fail it (the server's check); empty when none. They are said plainly and nothing runs. */
+  check?: (code: string) => Promise<string[]>;
   /** Ask the person, in a small non-modal picker, which of these is the second image; rejects if they decline. */
   pick: (title: string, options: { id: string; name: string }[], why: string) => Promise<string>;
 }
@@ -85,6 +87,8 @@ export function operations(run: (step: Step) => Promise<void>, python = false, o
     preview: (v) => program(v.code),
     run: async (v) => {
       const title = String(v.title ?? "code").slice(0, 100), text = program(v.code);
+      const problems = (await others?.check?.(text)) ?? [];
+      if (problems.length) throw new Error(`This program would fail, so it wasn't run:\n${problems.map((p) => `- ${p}`).join("\n")}`);
       let second: string | null = null;
       if (usesReference(text) && others) {
         const open = others.list();

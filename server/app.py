@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from server import assistant
 from server.assistant import make_assistant
 from server.toolkits.ai_assistant import router
 from server.toolkits.app_server import access, create
@@ -29,6 +30,14 @@ def script_route(path):
     return send
 
 
+class CodeToCheck(BaseModel):
+    code: str
+
+
+class CodeCheck(BaseModel):
+    problems: list[str]
+
+
 class MediaAccess(BaseModel):
     allowed: bool
     why: str
@@ -43,6 +52,11 @@ def make_app(page=PLAIN_PAGE, media=None):
     app.include_router(volume_router(workspace))
     app.include_router(images_router(workspace))
     app.include_router(media_router(engine=media or GatewayMedia()))  # making images from words (`media` is a pretend host in tests), on this computer's own models (the creator's answers narrow it)
+
+    @app.post("/api/check-code", response_model=CodeCheck)
+    def check_code(body: CodeToCheck) -> CodeCheck:
+        """The mistakes in a program that are certain, before it is run (the same check the assistant's reply gets)."""
+        return CodeCheck(problems=assistant.problems_in(body.code))
 
     @app.get("/api/media-access", response_model=MediaAccess)
     def media_access() -> MediaAccess:

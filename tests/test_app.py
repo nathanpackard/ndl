@@ -153,3 +153,66 @@ class AssistantLimits(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# the program a model proposed for "convolve the images" that failed on Apply: caught before it runs
+BAD_PROGRAM = """import numpy as np
+import ndl
+a = volume.astype(np.float64)
+k = reference.astype(np.float64)
+out = ndl.convolved(a, k, border='clamp')
+smooth = ndl.gaussian_blur(out, sigma, border='mirror')
+stacked = np.stack([out, k])
+"""
+
+
+class CodeChecks(unittest.TestCase):
+    NAMES = ["convolve", "gaussian_blur", "box_blur"]
+
+    def check(self, code, **kw):
+        from server import codecheck
+        return codecheck.check(code, self.NAMES, **kw)
+
+    def test_the_failing_program_is_caught_in_plain_words(self):
+        problems = "\n".join(self.check(BAD_PROGRAM))
+        self.assertIn("`sigma` isn't defined", problems)
+        self.assertIn("ndl.convolved does not exist: did you mean ndl.convolve?", problems)
+        self.assertIn("border='mirror' isn't one of the real border modes: clamp, wrap, reflect", problems)
+        self.assertIn("never assigns `result`", problems)
+        self.assertNotIn("import numpy", problems)  # harmless imports are fine
+        self.assertNotIn("import ndl", problems)
+
+    def test_a_good_program_has_no_problems(self):
+        good = "import numpy as np\nfrom ndl import convolve\nk = np.ones((3, 3)) / 9\nresult = ndl.convolve(volume, k, border='clamp') if reference is None else np.zeros(2)\n"
+        self.assertEqual(self.check(good), [])
+        self.assertEqual(self.check("def f(x, *r):\n    return [y for y in x]\nresult = f(volume)\ntry:\n    pass\nexcept ValueError as e:\n    print(e)"), [])
+
+    def test_other_imports_syntax_and_a_missing_ndl_are_refused_plainly(self):
+        self.assertIn("`import scipy` isn't available", self.check("import scipy\nresult = volume")[0])
+        self.assertIn("isn't valid Python", self.check("result = (")[0])
+        self.assertIn("couldn't be built", self.check("import ndl\nresult = volume", engine=False)[0])
+
+    def test_the_server_offers_the_check(self):
+        reply = TestClient(make_app()).post("/api/check-code", json={"code": BAD_PROGRAM})
+        self.assertEqual(reply.status_code, 200)
+        self.assertTrue(reply.json()["problems"])
+        self.assertEqual(TestClient(make_app()).post("/api/check-code", json={"code": "result = volume"}).json(), {"problems": []})
+
+    def test_a_reply_with_a_bad_program_goes_back_to_the_model_before_the_person_sees_it(self):
+        from server.assistant import block, code_in_prose
+        said = lambda text: {"events": [{"type": "text", "text": text}]}
+        verdict = code_in_prose(None, said("Here:\n" + block("convolve", BAD_PROGRAM)))
+        self.assertIn("would fail", verdict.again)
+        self.assertIn("`sigma` isn't defined", verdict.again)
+        self.assertIn("don't import them", verdict.again)
+        self.assertIsNone(code_in_prose(None, said(block("copy", "result = volume"))))
+
+    def test_the_prompt_says_not_to_import_and_not_to_name_the_reference(self):
+        prompt = make_assistant(None).prompt(None)
+        for words in ("do not write `import numpy` or `import ndl`", "Don't say in your words which image `reference` is", "\"second\""):
+            self.assertIn(words, prompt)
+
+    def test_the_examples_pass_their_own_check(self):
+        from server import assistant, codecheck
+        for example in (assistant.EXAMPLE_TWO, assistant.EXAMPLE_NEW):
+            self.assertEqual(codecheck.check(example, assistant.function_names(), True), [])
