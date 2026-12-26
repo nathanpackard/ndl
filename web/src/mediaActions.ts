@@ -98,12 +98,18 @@ export function layersFrom(value: unknown): number {
   return n;
 }
 
-function thicknessFrom(value: unknown): number {
-  const text = String(value ?? "").trim();
-  if (!text) return 1;
-  const n = Number(text);
-  if (!Number.isInteger(n) || n < 1 || n > 1024) throw new Error("thickness is a whole number from 1 (thin) up.");
-  return n;
+/** "solid" (the default: filled from its depth to the far side), "surface" (one layer thin), or a whole number of layers; returns the thickness asked for and what to call it, or null for the thickness when it is solid (= the layers). */
+function fillFrom(fill: unknown, thickness: unknown, layers: number): { thickness: number; label: string } {
+  const num = String(thickness ?? "").trim();
+  if (num) {
+    const n = Number(num);
+    if (!Number.isInteger(n) || n < 1 || n > 1024) throw new Error("thickness is a whole number from 1 (thin) up.");
+    return { thickness: n, label: `thickness ${n}` };
+  }
+  const text = String(fill ?? "").trim().toLowerCase();
+  if (!text || text.startsWith("solid")) return { thickness: layers, label: "solid" };
+  if (text.startsWith("surface")) return { thickness: 1, label: "surface" };
+  throw new Error("fill is 'solid' (the default) or 'surface'.");
 }
 
 /** Making the open flat picture 3D: its depth is estimated by a model and each pixel placed at its depth, giving a (depth, height, width, 3) volume that opens as a new image. */
@@ -115,8 +121,8 @@ export function make3dAction(make: (wish: Wish) => Promise<void>, overview: Over
     const problem = volumeProblem(image());
     if (problem) throw new Error(problem);
     const layers = layersFrom(v.layers);
-    const thickness = thicknessFrom(v.thickness);
-    return { layers, thickness };
+    const { thickness, label } = fillFrom(v.fill, v.thickness, layers);
+    return { layers, thickness, label };
   };
   return {
     name: "make-3d",
@@ -124,15 +130,16 @@ export function make3dAction(make: (wish: Wish) => Promise<void>, overview: Over
       "Make the open flat picture 3D, on this computer's depth model (the media-studio toolkit): the depth of each pixel is estimated and the picture becomes a volume with a real depth axis (a colour picture has no depth: its three channels are red, green and blue). The volume opens as a new image; the picture stays as it is. Only a flat 8-bit picture can be made 3D.",
     fields: {
       layers: "how finely to cut the depth: 'quick 32', 'normal 64' (the default) or 'detailed 128'",
-      thickness: "how many layers each point is repeated going away from the camera (default 1, thin; more makes it solid)",
+      fill: "'solid' (the default: each point is filled from its depth to the far side) or 'surface' (one layer thin, a sheet)",
+      thickness: "optional: an exact number of layers each point is repeated going away from the camera (overrides fill)",
     },
     describe: (v) => {
       try {
-        const { layers, thickness } = check(v);
+        const { layers, label } = check(v);
         if (overview() === null) throw new Error(STILL_ASKING);
         const found = models();
         if (!found.length) throw new Error("This computer has no depth model that can make a picture 3D. Ask the creator to allow depth and 3D for this app in Bugalug, then try again.");
-        return `Make "${image()?.name}" 3D: ${layers} depth layers, thickness ${thickness} (on ${found[0].model}). The volume will open as a new image when it's done.`;
+        return `Make "${image()?.name}" 3D: ${layers} depth layers, ${label} (on ${found[0].model}). The volume will open as a new image when it's done.`;
       } catch (e) {
         return e as Error;
       }

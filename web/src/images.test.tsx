@@ -261,11 +261,16 @@ describe("making a flat picture 3D", () => {
     const calls: unknown[] = [];
     const act = make3dAction(async (w) => void calls.push(w), overview, () => "", () => flat);
     expect(String(act.describe?.({ layers: "detailed 128", thickness: "2" }))).toMatch(/robot\.png.*128 depth layers, thickness 2.*depth3/);
+    expect(String(act.describe?.({}))).toMatch(/64 depth layers, solid/);
+    expect(String(act.describe?.({ fill: "surface" }))).toMatch(/64 depth layers, surface/);
+    expect(act.describe?.({ fill: "hollow" })).toBeInstanceOf(Error);
     await act.run({});
     await act.run({ layers: "quick 32", thickness: "3" });
+    await act.run({ fill: "surface" });
     expect(calls).toEqual([
-      { kind: "image-volume", model: "depth3", prompt: "", settings: { depth_layers: 64, thickness: 1 }, name: "robot 3d" },
+      { kind: "image-volume", model: "depth3", prompt: "", settings: { depth_layers: 64, thickness: 64 }, name: "robot 3d" },
       { kind: "image-volume", model: "depth3", prompt: "", settings: { depth_layers: 32, thickness: 3 }, name: "robot 3d" },
+      { kind: "image-volume", model: "depth3", prompt: "", settings: { depth_layers: 64, thickness: 1 }, name: "robot 3d" },
     ]);
   });
 
