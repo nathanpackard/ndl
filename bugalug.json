@@ -84,7 +84,10 @@
       "answers": {
         "kinds": [
           "pictures",
-          "changes to a picture"
+          "changes to a picture",
+          "video",
+          "putting clips together",
+          "depth and 3D from a picture"
         ],
         "voices": false,
         "user_can": [
