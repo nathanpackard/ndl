@@ -21,8 +21,36 @@ const program = (code: unknown): string => {
   return text;
 };
 
-/** `draft` receives a program the assistant proposes: it opens in the script editor to be read, changed and run. */
-export function operations(run: (step: Step) => Promise<void>, python = false, draft?: (title: string, code: string) => void): Action[] {
+/** The other open images, as the assistant's `second` can name them (the names in the side panel). */
+export interface Others {
+  /** The open images other than the current one. */
+  list: () => { id: string; name: string }[];
+  /** Ask the person, in a small non-modal picker, which of these is the second image; rejects if they decline. */
+  pick: (title: string, options: { id: string; name: string }[], why: string) => Promise<string>;
+}
+
+/** Which image `second` names: its exact name, else the one image whose name starts with it. Several or none: the candidates to choose from. */
+export function matchSecond(name: unknown, others: { id: string; name: string }[]): { id?: string; candidates: { id: string; name: string }[]; why: string } {
+  const wanted = typeof name === "string" ? name.trim() : "";
+  if (!wanted) return { candidates: others, why: "Which image is the second one?" };
+  const exact = others.filter((i) => i.name === wanted);
+  if (exact.length === 1) return { id: exact[0].id, candidates: exact, why: "" };
+  const lower = wanted.toLowerCase();
+  const same = exact.length ? exact : others.filter((i) => i.name.toLowerCase() === lower);
+  if (same.length === 1) return { id: same[0].id, candidates: same, why: "" };
+  const starts = others.filter((i) => i.name.toLowerCase().startsWith(lower));
+  if (starts.length === 1 && !same.length) return { id: starts[0].id, candidates: starts, why: "" };
+  const found = same.length ? same : starts;
+  return found.length > 1
+    ? { candidates: found, why: `More than one image is called “${wanted}”: which one is the second image?` }
+    : { candidates: others, why: `No open image is called “${wanted}”: which image is the second one?` };
+}
+
+/** A program uses the second image if its code mentions `reference`. */
+export const usesReference = (code: string): boolean => /\breference\b/.test(code);
+
+/** Applying a python action runs it at once, in the sandbox; the code is shown on the card before Apply. `others` finds the second image. */
+export function operations(run: (step: Step) => Promise<void>, python = false, others?: Others): Action[] {
   const action = (name: string, description: string, fields: Record<string, string>, say: (step: any) => string, step: (v: Record<string, unknown>) => Step): Action => ({
     name,
     description,
@@ -40,21 +68,32 @@ export function operations(run: (step: Step) => Promise<void>, python = false, d
   const code: Action = {
     name: "python",
     description:
-      "Draft a Python program (np, ndl, volume, reference; assign the new volume to result). It opens in the script editor for the person to read, change and run in a sandbox.",
-    fields: { title: "a few words saying what it does", code: "the whole program, as a string" },
+      "Python program (np, ndl, volume, reference; assign the new volume to result). Apply runs it at once in a sandbox (no files, no network, 60 seconds) and replaces the image on screen (Undo brings it back); the person reads the code on the card first. If the code uses `reference`, name the second image in `second`.",
+    fields: {
+      title: "a few words saying what it does",
+      code: "the whole program, as a string",
+      second: "optional: the name of the second open image exactly as the side panel lists it (only if the code uses `reference`)",
+    },
     describe: (v) => {
       try {
         program(v.code);
       } catch (e) {
         return e as Error;
       }
-      return `Open a Python draft in the editor: ${String(v.title ?? "code").slice(0, 100)}`;
+      return `Run a Python program on the image: ${String(v.title ?? "code").slice(0, 100)}`;
     },
     preview: (v) => program(v.code),
-    run: (v) =>
-      draft
-        ? draft(String(v.title ?? "code").slice(0, 100), program(v.code))
-        : run({ op: "python", title: String(v.title ?? "code").slice(0, 100), code: program(v.code) }),
+    run: async (v) => {
+      const title = String(v.title ?? "code").slice(0, 100), text = program(v.code);
+      let second: string | null = null;
+      if (usesReference(text) && others) {
+        const open = others.list();
+        if (!open.length) throw new Error("This program compares two images, but no other image is open. Open the second one first.");
+        const found = matchSecond(v.second, open);
+        second = found.id ?? (await others.pick(title, found.candidates, found.why));
+      }
+      await run({ op: "python", title, code: text, second });
+    },
   };
 
   return [

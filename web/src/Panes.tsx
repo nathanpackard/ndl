@@ -79,7 +79,7 @@ export function ProcessPane({ groups, info, run, ask, script }: { groups: Group[
         ) : null;
       })}
       <h3>Your own code</h3>
-      <p className="muted">Write Python with ndl and NumPy, or let the assistant draft it for you to check.</p>
+      <p className="muted">Write Python with ndl and NumPy, or let the assistant propose it: you read the code, and Apply runs it.</p>
       <button className="btn" disabled={!info?.python} onClick={script}>Python script…</button>
     </div>
   );

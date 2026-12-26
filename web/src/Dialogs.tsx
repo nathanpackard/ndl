@@ -159,6 +159,17 @@ export function PropertiesDialog({ info, vol, color, close }: { info: Info; vol:
   );
 }
 
+/** Which image is the second one, asked in a small strip over the page (not a window) while the assistant's program waits to run. */
+export function SecondPicker({ title, why, options, done }: { title: string; why: string; options: { id: string; name: string }[]; done: (id: string | null) => void }) {
+  return (
+    <div className="second-picker" role="group" aria-label="Second image">
+      <span>{why} <span className="muted">({title})</span></span>
+      {options.map((o) => <button key={o.id} className="btn" onClick={() => done(o.id)}>{o.name}</button>)}
+      <button className="btn" onClick={() => done(null)}>Cancel</button>
+    </div>
+  );
+}
+
 /** A Python program: written here, or drafted by the assistant for the person to read, change and run. */
 export function ScriptDialog({ code, setCode, run, close, busy, python, others, second, setSecond }: { code: string; setCode: (c: string) => void; run: () => Promise<void>; close: () => void; busy: boolean; python: boolean; others: ImageEntry[]; second: string; setSecond: (id: string) => void }) {
   const [problem, setProblem] = useState("");
@@ -200,7 +211,7 @@ export function HelpDialog({ options, close }: { options: Options | null; close:
   return (
     <Dialog title="What can I do here?" onClose={close} wide>
       <div className="help">
-        <p>Open an image, volume, video or scan with File ▸ Open (or drop it on the window): each opens as a new image in the Images panel, where you can switch between them, rename, duplicate and close them, and each view can show whichever one you choose. Everything in ndl is under the Process and Analyze menus; the assistant at the right can use all of it for you, and drafts Python for you to check and run.</p>
+        <p>Open an image, volume, video or scan with File ▸ Open (or drop it on the window): each opens as a new image in the Images panel, where you can switch between them, rename, duplicate and close them, and each view can show whichever one you choose. Everything in ndl is under the Process and Analyze menus; the assistant at the right can use all of it for you, and writes Python for you to read and apply: it runs at once.</p>
         {options?.groups.map((g) => (
           <section key={g.title}>
             <h4>{g.title}</h4>
