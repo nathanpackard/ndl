@@ -68,8 +68,8 @@ def build(strict=False):
     if not npm:
         return False
     wanted = digest()
-    if STAMP.is_file() and STAMP.read_text() == wanted and (WEB / "dist" / "index.html").is_file():
-        return True
+    if STAMP.is_file() and STAMP.read_text() == wanted and (WEB / "dist" / "index.html").is_file() and packages_present():
+        return True      # (a page that is up to date is not enough: the page's tests need the packages too, e.g. after the sandbox disk was reset)
     try:
         if not packages_current():
             if not tools_present():  # a cut-off install: npm can't rename what it left (ENOTEMPTY), so start afresh

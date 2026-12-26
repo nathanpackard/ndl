@@ -69,6 +69,12 @@ class Building(unittest.TestCase):
         (self.web / "package.json").write_text('{"devDependencies":{"vitest":"1"}}')
         self.assertEqual(self.build(), (True, ["install", "run"]))  # vite is there, vitest isn't
 
+    def test_a_built_page_with_the_packages_gone_installs_them_again(self):
+        self.build()
+        import shutil
+        shutil.rmtree(self.web / "node_modules")        # (the sandbox disk was reset; web/dist is kept with the source)
+        self.assertEqual(self.build(vite_installed=False, vite_after_install=True), (True, ["install", "run"]))
+
     def test_a_package_that_cant_be_fetched_doesnt_stop_the_build(self):
         self.build()
         (self.web / "package.json").write_text('{"a":2}')
