@@ -72,6 +72,9 @@ def build(strict=False):
         return True      # (a page that is up to date is not enough: the page's tests need the packages too, e.g. after the sandbox disk was reset)
     try:
         if not packages_current():
+            if strict:      # (a check has no network: running npm here only fails with npm's own confusing errors)
+                raise OSError("the web page's packages are not installed in this environment: "
+                              "start the app once (its prepare step installs them)")
             if not tools_present():  # a cut-off install: npm can't rename what it left (ENOTEMPTY), so start afresh
                 shutil.rmtree(WEB / "node_modules", ignore_errors=True)
             install = subprocess.run([npm, "install", "--prefer-offline", "--no-audit", "--no-fund"], cwd=WEB).returncode

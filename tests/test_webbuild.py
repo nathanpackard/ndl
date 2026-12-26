@@ -93,6 +93,12 @@ class Building(unittest.TestCase):
         self.assertIn("start the app once", str(e.exception))
         self.assertNotIn("npm", str(e.exception))
 
+    def test_the_check_never_runs_npm_install(self):
+        with self.assertRaises(OSError):
+            self.build(strict=True, vite_installed=False, vite_after_install=True)
+        # (calls are checked through build's return, which raised: nothing may have been run)
+        self.assertFalse((self.web / "node_modules" / ".bin" / "vite").exists())
+
     def test_the_check_wants_to_hear_about_failures(self):
         with self.assertRaises(subprocess.CalledProcessError):
             self.build(strict=True, build_fails=True)
