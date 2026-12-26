@@ -72,8 +72,16 @@ looking around. Offer a few as choices. Don't list function names unless they wa
 
 NO_FOLDER = """
 
-You can't create or change any file here, so don't try. To make a new picture from words (a robot, a dog, a
-photograph), propose the "make-picture" operation; don't write code for it: Python here can't use picture models."""
+You have no tool that creates or changes a file: there is none to call, so don't try (no Write, no Edit, no
+"task" or "script" file). A request to make a picture from words (a robot, a dog, a photograph) is answered by
+proposing the "make-picture" operation yourself, in your reply, as a block exactly like this (and nothing else
+to do first):
+```action
+{"do": "make-picture", "words": "a robot, photograph"}
+```
+Don't write code for it (Python here can't use picture models), and don't hand it to a helper: the helpers only
+look things up in the headers and know nothing of the operations you can propose. To change the open picture
+with words, propose "edit-picture" the same way. Say in a sentence what you propose; never say it is done."""
 
 
 def reference():
@@ -114,11 +122,22 @@ TIERS = {
 }
 
 
+class NdlAssistant(Assistant):
+    """The assistant without the tools that write files: ndl's assistant proposes operations, it never changes a file
+    (the toolkit offers Edit and Write to a model it runs itself whenever it can read files, so they're taken out here)."""
+
+    def offered_tools(self):
+        return [t for t in super().offered_tools() if t["name"] not in WRITING]
+
+
+WRITING = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+
+
 def make_assistant(context):
     folder = Path(context) if context else Path(tempfile.mkdtemp(prefix="ndl-assistant-"))
     if not context:  # nothing is ever added to a folder of the person's
         copy_headers(folder)
-    return Assistant(
+    return NdlAssistant(
         "ndl",
         name="Assistant",
         workdir=lambda: folder,
@@ -133,6 +152,7 @@ def make_assistant(context):
         prompt=lambda conv: PROMPT + ("" if context else API + NO_FOLDER) + (PYTHON + reference() + OPTIONS if sandbox.missing() is None else
                                        f"\nYou can't run other code here: {sandbox.missing()}. Say so when asked."),
         providers=("ollama", "claude", "anthropic", "google", "openai"),
+        disallowed=WRITING,
         tiers=TIERS, shipped_team=ROOT / "team",
         preferred=("claude:", "anthropic:", "google:", "openai:", "ollama:"),
         # the shared ways of every app's assistant (toolkit 2.8)

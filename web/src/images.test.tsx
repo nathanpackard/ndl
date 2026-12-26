@@ -8,6 +8,7 @@ import { cancel, finished, lookAt, nameFromWords, readOverview, startMaking, tak
 import { MediaDialog } from "./MediaDialog";
 import { editPictureAction, makePictureAction } from "./mediaActions";
 import { ImagesPane } from "./Panes";
+import { instructions, parseReply } from "@toolkits/ai-assistant/actions";
 
 type Info = components["schemas"]["VolumeInfo"];
 const image = (id: string, name: string, extra: Partial<ImageEntry> = {}): ImageEntry => ({ id, name, shape: [64, 64], dtype: "uint8", bytes: 4096, color: false, current: false, revision: 1, undo: false, ...extra });
@@ -231,5 +232,28 @@ describe("who may make pictures", () => {
   it("proposes the picture when nothing says no", () => {
     const make = makePictureAction(async () => {}, overview, () => "");
     expect(String(make.describe?.({ words: "a dog" }))).toContain("Make a new picture");
+  });
+});
+
+describe("what the assistant is told it can propose", () => {
+  const pics = () => ({ models: [{ model: "pics", kinds: ["image", "image-edit"] }], can: ["upload"] }) as never;
+  it("lists make-picture with the block to write, whatever the models overview says, and the exact reply becomes a proposal", () => {
+    for (const overview of [pics, () => null, () => "off" as const]) {
+      const actions = [makePictureAction(async () => {}, overview, () => ""), editPictureAction(async () => {}, overview, () => "", () => undefined)];
+      const told = instructions(actions);
+      expect(told).toContain("- make-picture:");
+      expect(told).toContain('"words"');
+      expect(told).toContain("```action");
+    }
+    const make = makePictureAction(async () => {}, pics, () => "");
+    const reply = parseReply('I will make that.\n```action\n{"do": "make-picture", "words": "a robot, photograph"}\n```', [make]);
+    expect(reply.problems).toEqual([]);
+    expect(reply.proposals.map((p) => p.action.name)).toEqual(["make-picture"]);
+  });
+
+  it("a proposal made before the models are known says to ask again, rather than vanishing", () => {
+    const make = makePictureAction(async () => {}, () => null, () => "");
+    const reply = parseReply('```action\n{"do": "make-picture", "words": "a robot"}\n```', [make]);
+    expect(reply.problems[0]).toContain("Still asking");
   });
 });
