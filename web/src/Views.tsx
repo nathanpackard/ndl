@@ -22,6 +22,8 @@ export interface ViewState {
   /** projection: the third axis, and how it's drawn */
   d: number;
   mode: Mode;
+  /** surface mode: the value (a percent of the brightness window) above which a point counts as surface, 0 to 100 */
+  level?: number;
   /** opacity (or brightness) of a projection, 0 to 100 */
   alpha: number;
   /** projection: turn, tilt and roll, in degrees */
@@ -342,6 +344,7 @@ uniform sampler3D uVol;
 uniform sampler2D uLut;
 uniform sampler3D uCol;
 uniform vec3 uTexel;
+uniform float uThresh;
 uniform vec2 uRes;
 uniform float uScale, uLo, uHi, uAlpha;
 uniform mat3 uInv;
@@ -370,7 +373,7 @@ void main() {
     if (i >= uSteps) break;
     vec3 q = (ro + rd * (a + (float(i) + 0.5) * dt)) / (2.0 * uHalf) + 0.5;
     if (uMode == 3) {
-      if (texture(uCol, q).a > 0.5) { hit = true; hq = q; break; }
+      if (texture(uCol, q).a > uThresh) { hit = true; hq = q; break; }
       continue;
     }
     float n = clamp((texture(uVol, q).r - uLo) / max(uHi - uLo, 1e-20), 0.0, 1.0);
@@ -446,7 +449,7 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
             const gr = lumin ? unit(vol.data[at + 1]) : r;
             const bl = lumin ? unit(vol.data[at + 2]) : r;
             const n = unit(out[o]);
-            rgba.set([r, gr, bl, n > 0 ? 255 : 0], o * 4);
+            rgba.set([r, gr, bl, n], o * 4);      // (alpha is the value itself: the surface is where it passes the level, and its slope gives the shading)
           }
         }
       }
@@ -518,6 +521,7 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
     g.uniform1i(u("uVol"), 0);
     g.uniform1i(u("uLut"), 1);
     g.uniform1i(u("uCol"), 2);
+    g.uniform1f(u("uThresh"), Math.max((view.level ?? 0) / 100, 1 / 512));      // (0 keeps every point that is not empty)
     g.uniform2f(u("uRes"), width, height);
     g.uniform1f(u("uScale"), scale);
     g.uniform1f(u("uLo"), shared.window[0]);
@@ -661,8 +665,10 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
             <input type="range" min={25} max={800} value={Math.round((view.zoom || 1) * 100)} onChange={(e) => patch({ zoom: Number(e.target.value) / 100 })} />
           </label>
           <label>
-            {view.mode === "transparent" ? "opacity" : "gain"}
-            <input type="range" min={1} max={100} value={view.alpha} onChange={(e) => patch({ alpha: Number(e.target.value) })} />
+            {view.mode === "surface" ? "surface level" : view.mode === "transparent" ? "opacity" : "gain"}
+            {view.mode === "surface"
+              ? <input type="range" min={0} max={100} value={view.level ?? 0} title="Where the surface is: points brighter than this are solid (0 keeps everything that is not empty)" onChange={(e) => patch({ level: Number(e.target.value) })} />
+              : <input type="range" min={1} max={100} value={view.alpha} onChange={(e) => patch({ alpha: Number(e.target.value) })} />}
           </label>
           {names.map((name, i) => (
             <label key={name}>
