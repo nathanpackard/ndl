@@ -6,7 +6,7 @@ import type { components } from "./api/schema";
 import { SecondPicker, HelpDialog, OperationDialog, PropertiesDialog, RawDialog, ScriptDialog, SecondImageDialog, SeveralDialog, WindowDialog } from "./Dialogs";
 import { otherImages, shapeWords, spatialAxes, working, type ImageEntry } from "./images";
 import { cancel as cancelJob, finished, lookAt, readOverview, startMaking, takeResult } from "./making";
-import { editPictureAction, make3dAction, makePictureAction } from "./mediaActions";
+import { depthImageAction, editPictureAction, make3dAction, makePictureAction } from "./mediaActions";
 import { MediaDialog, type MediaOverview, type Wish } from "./MediaDialog";
 import { MenuBar, type Item, type MenuSpec } from "./Menu";
 import { ImagesPane, LogPane, ProcessPane } from "./Panes";
@@ -314,6 +314,7 @@ export function App() {
     makePictureAction(startMakingImage, () => overview, () => mediaWhy),
     editPictureAction(startMakingImage, () => overview, () => mediaWhy, () => currentImage),
     make3dAction(startMakingImage, () => overview, () => mediaWhy, () => currentImage),
+    depthImageAction(startMakingImage, () => overview, () => mediaWhy, () => currentImage),
   ];
 
   useEffect(() => {
@@ -551,7 +552,7 @@ export function App() {
           <span className="grow" />
           {making && (
             <span className="making" role="status">
-              {making.wish.kind === "image-edit" ? "Changing the image" : making.wish.kind === "image-volume" ? "Making a 3D volume" : "Making an image"}: {working(making.job.state) ? `${making.job.state}${making.job.progress ? ` ${Math.round(making.job.progress * 100)}%` : ""}` : making.job.state}
+              {making.wish.kind === "image-edit" ? "Changing the image" : making.wish.kind === "image-volume" ? "Making a 3D relief" : making.wish.kind === "image-3d" ? "Making a 3D model (a first run loads a large model)" : making.wish.kind === "image-depth" ? "Making a depth image" : "Making an image"}: {working(making.job.state) ? `${making.job.state}${making.job.progress ? ` ${Math.round(making.job.progress * 100)}%` : ""}` : making.job.state}
               {making.job.message ? ` (${making.job.message})` : ""}{" "}
               <button className="link" onClick={stopMaking}>Cancel</button>
             </span>

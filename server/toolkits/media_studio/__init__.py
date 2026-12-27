@@ -24,7 +24,7 @@ VERSION = "1.4.1"
 MOST_UPLOAD = 8 * 1024 * 1024        # what the host takes in one upload (it checks again)
 KINDS = {                            # the creator's words → the kinds of job the host knows
     "pictures": ("image",), "changes to a picture": ("image-edit",), "video": ("video", "animate", "continue"),
-    "putting clips together": ("assemble",), "depth and 3D from a picture": ("image-depth", "image-volume"), "sound": ("music", "speech", "foley"), "words from speech": ("transcribe",),
+    "putting clips together": ("assemble",), "depth and 3D from a picture": ("image-depth", "image-volume"), "a real 3D model from a picture": ("image-3d",), "sound": ("music", "speech", "foley"), "words from speech": ("transcribe",),
 }
 USER_CAN = {"bring in their own pictures and sound": "upload", "stop a job": "stop", "delete what has been made": "delete"}
 

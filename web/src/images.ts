@@ -53,7 +53,7 @@ export function volumeProblem(image: Pick<ImageEntry, "shape" | "dtype" | "color
 }
 
 /** What the host has for this kind of job: never assumed, read from GET /api/media. */
-export const modelsFor = <M extends { kinds: string[] }>(models: M[] | undefined, kind: "image" | "image-edit" | "image-volume"): M[] => (models ?? []).filter((m) => m.kinds.includes(kind));
+export const modelsFor = <M extends { kinds: string[] }>(models: M[] | undefined, kind: "image" | "image-edit" | "image-volume" | "image-3d" | "image-depth"): M[] => (models ?? []).filter((m) => m.kinds.includes(kind));
 
 /** What a job's state means for the person: still working, finished, or ended without a result. */
 export const working = (state: string) => state === "queued" || state === "running";

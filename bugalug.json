@@ -78,9 +78,9 @@
       }
     },
     "media-studio": {
-      "version": "1.8.0",
+      "version": "1.9.0",
       "scope": "builtin",
-      "hash": "2de3b6b45999c1d7",
+      "hash": "7c8fd79a81dacecc",
       "answers": {
         "kinds": [
           "pictures",

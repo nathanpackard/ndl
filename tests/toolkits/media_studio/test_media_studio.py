@@ -27,6 +27,7 @@ MODELS = [
     {"model": "clone", "kinds": ["speech"], "prompt_needed": True, "prompt_max": 200, "limits": {"seed": [0, 100]}, "lists": [],
      "inputs": {"audio": 1}, "terms": "Only with the person's permission."},
     {"model": "narrator", "kinds": ["speech"], "prompt_needed": True, "prompt_max": 200, "limits": {"voice": ["a", "b"]}, "lists": [], "inputs": {}, "terms": ""},
+    {"model": "model3d", "kinds": ["image-3d"], "prompt_needed": False, "prompt_max": 200, "limits": {"voxels": [32, 512]}, "lists": [], "inputs": {"image": 1}, "terms": ""},
 ]
 JOB = {"id": "a" * 32, "state": "queued", "progress": 0, "message": "", "kind": "image", "model": "pics", "made": 1.0, "seconds": 0, "has_result": False}
 
@@ -106,7 +107,7 @@ class Studio(unittest.TestCase):
 
     def test_with_nothing_answered_everything_is_offered_and_allowed(self):
         got = self.client().get("/api/media").json()
-        self.assertEqual([m["model"] for m in got["models"]], ["pics", "movies", "mix", "words", "narrator"])         # (not the one that copies a voice)
+        self.assertEqual([m["model"] for m in got["models"]], ["pics", "movies", "mix", "words", "narrator", "model3d"])         # (not the one that copies a voice)
         self.assertEqual(got["can"], ["delete", "stop", "upload"])
         self.assertEqual((got["used"], got["most"]), (14, 1000))
 
@@ -132,6 +133,14 @@ class Studio(unittest.TestCase):
         self.assertEqual([m["model"] for m in self.client(kinds=["words from speech"]).get("/api/media").json()["models"]], ["words"])
         self.assertEqual([m["model"] for m in self.client(kinds=["sound"], voices=True).get("/api/media").json()["models"]], ["clone", "narrator"])
         self.assertEqual([m["model"] for m in self.client(kinds=["video"]).get("/api/media").json()["models"]], ["movies"])
+
+    def test_a_real_3d_model_is_offered_only_when_its_own_answer_is_ticked(self):
+        for kinds in (["pictures"], ["depth and 3D from a picture"], ["pictures", "video", "sound"]):
+            self.assertNotIn("model3d", [m["model"] for m in self.client(kinds=kinds).get("/api/media").json()["models"]])
+        self.assertEqual([m["model"] for m in self.client(kinds=["a real 3D model from a picture"]).get("/api/media").json()["models"]], ["model3d"])
+        body = {"kind": "image-3d", "model": "model3d", "inputs": ["u" * 32]}
+        self.assertEqual(self.client(kinds=["depth and 3D from a picture"]).post("/api/media/jobs", json=body).status_code, 403)
+        self.assertEqual(self.client(kinds=["a real 3D model from a picture"]).post("/api/media/jobs", json=body).status_code, 200)
 
     def test_what_people_may_do_is_enforced_here_and_left_out_of_the_overview(self):
         c = self.client(user_can=["stop a job"])
@@ -276,7 +285,7 @@ class ThroughTheGateway(unittest.TestCase):
 
     def test_jobs_files_and_uploads_go_to_the_hosts_media_route(self):
         media = GatewayMedia(self.serve())
-        self.assertEqual([m["model"] for m in media.models()], ["pics", "movies", "mix", "words", "clone", "narrator"])
+        self.assertEqual([m["model"] for m in media.models()], ["pics", "movies", "mix", "words", "clone", "narrator", "model3d"])
         self.assertEqual(media.submit({"kind": "image", "model": "pics", "prompt": "x"})["state"], "queued")
         self.assertEqual(media.upload(b"\x89PNG", "image/png")["bytes"], 4)
         self.assertEqual(self.seen[1][0], "/t/TOKEN/media/jobs")

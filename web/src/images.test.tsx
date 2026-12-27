@@ -6,7 +6,7 @@ import { SecondImageDialog, SeveralDialog } from "./Dialogs";
 import { editProblem, shapeWords, volumeProblem, kindOf, modelsFor, otherImages, sizeOf, type ImageEntry } from "./images";
 import { cancel, finished, lookAt, nameFromWords, readOverview, startMaking, takeResult } from "./making";
 import { MediaDialog } from "./MediaDialog";
-import { editPictureAction, layersFrom, make3dAction, makePictureAction } from "./mediaActions";
+import { depthImageAction, editPictureAction, layersFrom, make3dAction, makePictureAction, voxelsFrom } from "./mediaActions";
 import { ImagesPane } from "./Panes";
 import { instructions, parseReply } from "@toolkits/ai-assistant/actions";
 
@@ -260,25 +260,25 @@ describe("making a flat picture 3D", () => {
   it("describes what it will do and runs the job on the one-picture depth model, with the layers and thickness", async () => {
     const calls: unknown[] = [];
     const act = make3dAction(async (w) => void calls.push(w), overview, () => "", () => flat);
-    expect(String(act.describe?.({ layers: "detailed 128", thickness: "2" }))).toMatch(/robot\.png.*128 depth layers, thickness 2.*depth3/);
-    expect(String(act.describe?.({}))).toMatch(/64 depth layers, solid/);
-    expect(String(act.describe?.({ fill: "surface" }))).toMatch(/64 depth layers, surface/);
-    expect(act.describe?.({ fill: "hollow" })).toBeInstanceOf(Error);
-    await act.run({});
-    await act.run({ layers: "quick 32", thickness: "3" });
-    await act.run({ fill: "surface" });
+    expect(String(act.describe?.({ method: "relief", layers: "detailed 128", thickness: "2" }))).toMatch(/robot\.png.*128 depth layers, thickness 2.*depth3/);
+    expect(String(act.describe?.({ method: "relief" }))).toMatch(/Relief \(3D from one picture\).*64 depth layers, solid/);
+    expect(String(act.describe?.({ method: "relief", fill: "surface" }))).toMatch(/64 depth layers, surface/);
+    expect(act.describe?.({ method: "relief", fill: "hollow" })).toBeInstanceOf(Error);
+    await act.run({ method: "relief" });
+    await act.run({ method: "relief", layers: "quick 32", thickness: "3" });
+    await act.run({ method: "relief", fill: "surface" });
     expect(calls).toEqual([
-      { kind: "image-volume", model: "depth3", prompt: "", settings: { depth_layers: 64, thickness: 64 }, name: "robot 3d" },
-      { kind: "image-volume", model: "depth3", prompt: "", settings: { depth_layers: 32, thickness: 3 }, name: "robot 3d" },
-      { kind: "image-volume", model: "depth3", prompt: "", settings: { depth_layers: 64, thickness: 1 }, name: "robot 3d" },
+      { kind: "image-volume", model: "depth3", prompt: "", settings: { depth_layers: 64, thickness: 64 }, name: "robot relief" },
+      { kind: "image-volume", model: "depth3", prompt: "", settings: { depth_layers: 32, thickness: 3 }, name: "robot relief" },
+      { kind: "image-volume", model: "depth3", prompt: "", settings: { depth_layers: 64, thickness: 1 }, name: "robot relief" },
     ]);
   });
 
   it("refuses a picture that already has depth, in plain words, when proposed and when run", async () => {
     const volume = { ...flat, shape: [10, 64, 80], color: false };
     const act = make3dAction(async () => {}, overview, () => "", () => volume);
-    expect(String(act.describe?.({}))).toContain("This image already has 3 spatial axes; it needs to be a flat picture");
-    await expect(act.run({})).rejects.toThrow("already has 3 spatial axes");
+    expect(String(act.describe?.({ method: "relief" }))).toContain("This image already has 3 spatial axes; it needs to be a flat picture");
+    await expect(act.run({ method: "relief" })).rejects.toThrow("already has 3 spatial axes");
     const coloured = { ...flat, shape: [10, 64, 80, 3] };
     await expect(make3dAction(async () => {}, overview, () => "", () => coloured).run({})).rejects.toThrow("already has 3 spatial axes");
     expect(volumeProblem({ shape: [64, 80], dtype: "uint8", color: false })).toBeNull();
@@ -289,14 +289,100 @@ describe("making a flat picture 3D", () => {
     expect(String(make3dAction(async () => {}, overview, () => "Sign in.", () => flat).describe?.({}))).toContain("Sign in.");
     expect(String(make3dAction(async () => {}, () => null, () => "", () => flat).describe?.({}))).toContain("Still asking");
     const none = () => ({ models: [{ model: "pics", kinds: ["image"] }], can: [] }) as never;
-    expect(String(make3dAction(async () => {}, none, () => "", () => flat).describe?.({}))).toContain("no depth model");
-    await expect(make3dAction(async () => {}, none, () => "", () => flat).run({})).rejects.toThrow("no depth model");
+    expect(String(make3dAction(async () => {}, none, () => "", () => flat).describe?.({ method: "relief" }))).toContain("no depth model");
+    await expect(make3dAction(async () => {}, none, () => "", () => flat).run({ method: "relief" })).rejects.toThrow("no depth model");
   });
 
   it("reads the named layer choices and refuses nonsense", () => {
     expect([layersFrom(""), layersFrom("quick 32"), layersFrom("Normal"), layersFrom("detailed 128"), layersFrom(16)]).toEqual([64, 32, 64, 128, 16]);
     expect(() => layersFrom("lots")).toThrow("quick 32");
     expect(() => layersFrom(5000)).toThrow("quick 32");
+  });
+
+  const withModel = () => ({ models: [{ model: "trellis-2", kinds: ["image-3d"], inputs: { image: 1 } }, { model: "depth3", kinds: ["image-volume", "image-depth"], inputs: { image: 1 } }], can: ["upload"] }) as never;
+  const reliefOnly = () => ({ models: [{ model: "depth3", kinds: ["image-volume", "image-depth"], inputs: { image: 1 } }], can: ["upload"] }) as never;
+
+  it("defaults to the real 3D model, and the card says what that means", () => {
+    const act = make3dAction(async () => {}, withModel, () => "", () => flat);
+    const card = String(act.describe?.({}));
+    expect(card).toContain("a real 3D model: it guesses the hidden sides");
+    expect(card).toContain("128 voxels");
+    expect(card).toContain("a hollow shell");
+    expect(card).toContain("loads a large model and takes a few minutes");
+    expect(card).toContain("trellis-2");
+    expect(String(act.describe?.({ method: "model", voxels: "detailed 256", solid: "yes", resolution: "1024" }))).toMatch(/256 voxels.*filled inside.*resolution 1024/);
+    const relief = String(act.describe?.({ method: "relief" }));
+    expect(relief).toContain("Relief (3D from one picture)");
+    expect(relief).not.toContain("guesses the hidden sides");
+    expect(act.describe?.({ method: "banana" })).toBeInstanceOf(Error);
+  });
+
+  it("runs the model with named voxel choices, solid and a numeric resolution only when given", async () => {
+    const calls: unknown[] = [];
+    const act = make3dAction(async (w) => void calls.push(w), withModel, () => "", () => flat);
+    await act.run({});
+    await act.run({ voxels: "quick 64", solid: "yes" });
+    await act.run({ voxels: "detailed", resolution: 1024 });
+    expect(calls).toEqual([
+      { kind: "image-3d", model: "trellis-2", prompt: "", settings: { voxels: 128, solid: 0 }, name: "robot 3d" },
+      { kind: "image-3d", model: "trellis-2", prompt: "", settings: { voxels: 64, solid: 1 }, name: "robot 3d" },
+      { kind: "image-3d", model: "trellis-2", prompt: "", settings: { voxels: 256, solid: 0, resolution: 1024 }, name: "robot 3d" },
+    ]);
+    expect([voxelsFrom(""), voxelsFrom("Normal"), voxelsFrom("detailed 256"), voxelsFrom(96)]).toEqual([128, 128, 256, 96]);
+    expect(() => voxelsFrom("huge")).toThrow("quick 64");
+    expect(() => voxelsFrom(1000)).toThrow("quick 64");
+    expect(act.describe?.({ solid: "maybe" })).toBeInstanceOf(Error);
+    expect(act.describe?.({ resolution: "100" })).toBeInstanceOf(Error);
+  });
+
+  it("says plainly there is no real 3D model and offers the relief, never falling back silently", async () => {
+    const calls: unknown[] = [];
+    const act = make3dAction(async (w) => void calls.push(w), reliefOnly, () => "", () => flat);
+    const said = act.describe?.({}) as Error;
+    expect(said).toBeInstanceOf(Error);
+    expect(said.message).toContain("no real 3D model");
+    expect(said.message).toContain("Relief (3D from one picture)");
+    expect(said.message).toContain("method relief");
+    await expect(act.run({})).rejects.toThrow("no real 3D model");
+    expect(calls).toEqual([]);
+    expect(String(act.describe?.({ method: "relief" }))).toContain("Relief (3D from one picture)");
+    await act.run({ method: "relief" });
+    expect(calls).toHaveLength(1);
+    expect((calls[0] as { kind: string }).kind).toBe("image-volume");
+  });
+
+  it("says why not for the model path too: sign-in, still asking, a flat picture needed", async () => {
+    expect(String(make3dAction(async () => {}, withModel, () => "Sign in.", () => flat).describe?.({}))).toContain("Sign in.");
+    expect(String(make3dAction(async () => {}, () => null, () => "", () => flat).describe?.({}))).toContain("Still asking");
+    await expect(make3dAction(async () => {}, () => null, () => "", () => flat).run({})).rejects.toThrow("Still asking");
+    await expect(make3dAction(async () => {}, withModel, () => "", () => ({ ...flat, shape: [10, 64, 80], color: false })).run({})).rejects.toThrow("already has 3 spatial axes");
+  });
+});
+
+describe("making a depth image", () => {
+  const flat = { shape: [64, 80, 3], dtype: "uint8", color: true, name: "robot.png" };
+  const withDepth = () => ({ models: [{ model: "pics", kinds: ["image"] }, { model: "two", kinds: ["image-depth"], inputs: { image: 2 } }, { model: "depth3", kinds: ["image-depth"], inputs: { image: 1 } }], can: ["upload"] }) as never;
+
+  it("describes and runs an image-depth job on the one-picture model, named after the picture", async () => {
+    const calls: unknown[] = [];
+    const act = depthImageAction(async (w) => void calls.push(w), withDepth, () => "", () => flat);
+    expect(act.name).toBe("depth-image");
+    expect(String(act.describe?.({}))).toMatch(/depth image of "robot\.png".*grey picture of distance.*depth3/);
+    await act.run({});
+    expect(calls).toEqual([{ kind: "image-depth", model: "depth3", prompt: "", name: "robot depth" }]);
+  });
+
+  it("says why not: sign-in, still asking, no depth model, a picture that is already a volume", async () => {
+    expect(String(depthImageAction(async () => {}, withDepth, () => "Sign in.", () => flat).describe?.({}))).toContain("Sign in.");
+    expect(String(depthImageAction(async () => {}, () => null, () => "", () => flat).describe?.({}))).toContain("Still asking");
+    const none = () => ({ models: [{ model: "pics", kinds: ["image"] }], can: [] }) as never;
+    expect(String(depthImageAction(async () => {}, none, () => "", () => flat).describe?.({}))).toContain("no depth model that can make a depth image");
+    await expect(depthImageAction(async () => {}, none, () => "", () => flat).run({})).rejects.toThrow("no depth model");
+    const volume = { ...flat, shape: [10, 64, 80], color: false };
+    const said = String(depthImageAction(async () => {}, withDepth, () => "", () => volume).describe?.({}));
+    expect(said).toContain("has 3 spatial axes");
+    expect(said).not.toContain("make 3D");
+    expect(String(depthImageAction(async () => {}, withDepth, () => "", () => undefined).describe?.({}))).toContain("no image open");
   });
 });
 

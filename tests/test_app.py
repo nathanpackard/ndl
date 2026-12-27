@@ -65,7 +65,9 @@ class AssistantLimits(unittest.TestCase):
     def test_the_prompt_says_how_to_make_a_picture_3d(self):
         for folder in (None, Path(tempfile.mkdtemp())):
             told = make_assistant(folder).prompt(None)
-            self.assertIn("To make a flat picture 3D, propose make-3d; colour channels are not depth: a picture of shape (h, w, 3) is flat.", told)
+            self.assertIn("propose make-3d (method model: a real 3D object from the picture, it guesses the hidden", told)
+            self.assertIn("sides; method relief: the depth map as a volume, one side only). depth-image: a grey picture of distance.", told)
+            self.assertIn("channels are not depth: a picture of shape (h, w, 3) is flat.", told)
 
     def test_nothing_is_added_to_an_open_folder(self):
         folder = Path(tempfile.mkdtemp())

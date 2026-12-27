@@ -5,7 +5,7 @@ import { fileUrl, type Job, type MediaFile, type Model, type Overview, type Save
 import "./media.css";
 
 const KIND_NAMES: Record<string, string> = {
-  image: "A picture", "image-edit": "Change a picture", "image-depth": "A depth map of a picture", "image-volume": "A 3D volume from a picture", video: "A video from words", animate: "Bring a picture to life",
+  image: "A picture", "image-edit": "Change a picture", "image-depth": "A depth map of a picture", "image-volume": "A 3D volume from a picture (relief)", "image-3d": "A real 3D volume from a picture", video: "A video from words", animate: "Bring a picture to life",
   continue: "Carry on a clip", assemble: "Put clips together", music: "Music", speech: "Speech", transcribe: "Words from speech", foley: "Sound for a clip",
 };
 const SETTING_NAMES: Record<string, string> = {

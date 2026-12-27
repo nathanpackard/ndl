@@ -30,7 +30,9 @@ You can propose the operations listed for you. Each runs only when the person pr
 in the order they press. You see the result's size, value range, printed output and any error with their next
 message, not the picture itself. You can also explain how to do things with ndl in C++. You can't open a file
 yourself; ask them to use "Open a file".
-To make a flat picture 3D, propose make-3d; colour channels are not depth: a picture of shape (h, w, 3) is flat."""
+To make a flat picture 3D, propose make-3d (method model: a real 3D object from the picture, it guesses the hidden
+sides; method relief: the depth map as a volume, one side only). depth-image: a grey picture of distance. Colour
+channels are not depth: a picture of shape (h, w, 3) is flat."""
 
 API = """
 

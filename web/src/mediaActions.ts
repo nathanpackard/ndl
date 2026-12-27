@@ -112,44 +112,148 @@ function fillFrom(fill: unknown, thickness: unknown, layers: number): { thicknes
   throw new Error("fill is 'solid' (the default) or 'surface'.");
 }
 
-/** Making the open flat picture 3D: its depth is estimated by a model and each pixel placed at its depth, giving a (depth, height, width, 3) volume that opens as a new image. */
-export function make3dAction(make: (wish: Wish) => Promise<void>, overview: Overview, notAllowed: NotAllowed, image: () => { shape: number[]; dtype: string; color: boolean; name: string } | undefined): Action {
-  const models = (): MediaModel[] =>
-    overview() && overview() !== "off" ? overview().models.filter((m) => m.kinds.includes("image-volume") && (m.inputs?.image === undefined || m.inputs.image === 1)) : [];
+const RELIEF = "Relief (3D from one picture)";
+
+/** The voxel choices of the real 3D model, by name: more voxels are a finer model and a bigger volume. */
+export const VOXEL_CHOICES: Record<string, number> = { quick: 64, normal: 128, detailed: 256 };
+
+/** "detailed", "detailed 256", "quick 64" or a number; nothing means normal. Throws in plain words for what it can't read. */
+export function voxelsFrom(value: unknown): number {
+  const text = String(value ?? "").trim().toLowerCase();
+  if (!text) return VOXEL_CHOICES.normal;
+  const word = Object.keys(VOXEL_CHOICES).find((w) => text.startsWith(w));
+  if (word) return VOXEL_CHOICES[word];
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < 32 || n > 512) throw new Error("voxels is quick 64, normal 128 or detailed 256 (or a whole number from 32 to 512).");
+  return n;
+}
+
+/** "yes"/"solid" or "no"/"hollow" (the default: a shell); returns whether the inside is filled. */
+function solidFrom(value: unknown): boolean {
+  const text = String(value ?? "").trim().toLowerCase();
+  if (!text || ["no", "false", "0", "hollow", "shell"].some((w) => text.startsWith(w))) return false;
+  if (["yes", "true", "1", "solid", "filled"].some((w) => text.startsWith(w))) return true;
+  throw new Error("solid is 'yes' (filled inside) or 'no' (a hollow shell, the default).");
+}
+
+/** The model's own resolution, only when asked for by number (512 is its default and the lowest memory). */
+function resolutionFrom(value: unknown): number | undefined {
+  const text = String(value ?? "").trim();
+  if (!text) return undefined;
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < 512 || n > 1536) throw new Error("resolution is a whole number from 512 (the default) to 1536.");
+  return n;
+}
+
+type Open = () => { shape: number[]; dtype: string; color: boolean; name: string } | undefined;
+
+/** Making the open flat picture 3D, two ways. method "model" (the default): a real image-to-3D model, which guesses the hidden sides. method "relief": a model's depth for each pixel, each pixel placed at its depth (one side only). Either opens as a (depth, height, width, 3) volume, a new image. */
+export function make3dAction(make: (wish: Wish) => Promise<void>, overview: Overview, notAllowed: NotAllowed, image: Open): Action {
+  const found = (kind: string): MediaModel[] =>
+    overview() && overview() !== "off" ? overview().models.filter((m) => m.kinds.includes(kind) && (m.inputs?.image === undefined || m.inputs.image === 1)) : [];
+  const NO_MODEL = `This computer has no real 3D model for this app (the picture-to-3D model isn't installed or isn't allowed for this app). The relief is still possible: ${RELIEF} makes a depth map into a volume, with one side only and nothing known of the hidden sides. Say method relief to use it. To get the real model, ask the creator to allow "a real 3D model from a picture" for this app in Bugalug.`;
+  const NO_DEPTH = "This computer has no depth model that can make a picture 3D. Ask the creator to allow depth and 3D for this app in Bugalug, then try again.";
+  const methodOf = (v: Record<string, unknown>): "model" | "relief" => {
+    const text = String(v.method ?? "").trim().toLowerCase();
+    if (!text || text.startsWith("model") || text === "real") return "model";
+    if (text.startsWith("relief")) return "relief";
+    throw new Error("method is 'model' (a real 3D model, the default) or 'relief' (a depth map as a volume).");
+  };
   const check = (v: Record<string, unknown>) => {
     if (notAllowed()) throw new Error(notAllowed());
+    const method = methodOf(v);
     const problem = volumeProblem(image());
     if (problem) throw new Error(problem);
+    if (method === "model") {
+      const voxels = voxelsFrom(v.voxels);
+      const solid = solidFrom(v.solid);
+      return { method, voxels, solid, resolution: resolutionFrom(v.resolution) } as const;
+    }
     const layers = layersFrom(v.layers);
     const { thickness, label } = fillFrom(v.fill, v.thickness, layers);
-    return { layers, thickness, label };
+    return { method, layers, thickness, label } as const;
   };
+  const base = () => (image()?.name ?? "image").replace(/\.[^.]*$/, "");
   return {
     name: "make-3d",
     description:
-      "Make the open flat picture 3D, on this computer's depth model (the media-studio toolkit): the depth of each pixel is estimated and the picture becomes a volume with a real depth axis (a colour picture has no depth: its three channels are red, green and blue). The volume opens as a new image; the picture stays as it is. Only a flat 8-bit picture can be made 3D.",
+      "Make the open flat picture 3D, on this computer's own models (the media-studio toolkit); the result opens as a new image with a real depth axis and the picture stays as it is (a colour picture has no depth: its three channels are red, green and blue). method 'model' (the default) is a real 3D model: it guesses the hidden sides, a first run loads a large model and takes a few minutes. method 'relief' is " +
+      RELIEF +
+      ": the depth of each pixel is estimated and laid out as a volume, one side only, cheaper and quicker. If there is no real 3D model here, say so plainly and offer the relief. Only a flat 8-bit picture can be made 3D.",
     fields: {
-      layers: "how finely to cut the depth: 'quick 32', 'normal 64' (the default) or 'detailed 128'",
-      fill: "'solid' (the default: each point is filled from its depth to the far side) or 'surface' (one layer thin, a sheet)",
-      thickness: "optional: an exact number of layers each point is repeated going away from the camera (overrides fill)",
+      method: "'model' (the default: a real 3D model that guesses the hidden sides) or 'relief' (a depth map as a volume, one side only)",
+      voxels: "model only, the fineness: 'quick 64', 'normal 128' (the default) or 'detailed 256'",
+      solid: "model only: 'yes' (filled inside) or 'no' (a hollow shell, the default)",
+      resolution: "model only, optional: the model's own resolution as a number, 512 (the default) to 1536 (slower, more memory)",
+      layers: "relief only, how finely to cut the depth: 'quick 32', 'normal 64' (the default) or 'detailed 128'",
+      fill: "relief only: 'solid' (the default: each point is filled from its depth to the far side) or 'surface' (one layer thin, a sheet)",
+      thickness: "relief only, optional: an exact number of layers each point is repeated going away from the camera (overrides fill)",
     },
     describe: (v) => {
       try {
-        const { layers, label } = check(v);
+        const c = check(v);
         if (overview() === null) throw new Error(STILL_ASKING);
-        const found = models();
-        if (!found.length) throw new Error("This computer has no depth model that can make a picture 3D. Ask the creator to allow depth and 3D for this app in Bugalug, then try again.");
-        return `Make "${image()?.name}" 3D: ${layers} depth layers, ${label} (on ${found[0].model}). The volume will open as a new image when it's done.`;
+        if (c.method === "model") {
+          const models = found("image-3d");
+          if (!models.length) throw new Error(NO_MODEL);
+          return `Make "${image()?.name}" 3D with a real 3D model: it guesses the hidden sides. ${c.voxels} voxels along its longest side, ${c.solid ? "filled inside" : "a hollow shell"}${c.resolution ? `, resolution ${c.resolution}` : ""} (on ${models[0].model}). The first run loads a large model and takes a few minutes. The volume will open as a new image when it's done.`;
+        }
+        const models = found("image-volume");
+        if (!models.length) throw new Error(NO_DEPTH);
+        return `${RELIEF}: make "${image()?.name}" 3D from its depth, one side only: ${c.layers} depth layers, ${c.label} (on ${models[0].model}). The volume will open as a new image when it's done.`;
       } catch (e) {
         return e as Error;
       }
     },
     run: async (v) => {
-      const { layers, thickness } = check(v);
+      const c = check(v);
+      if (overview() === null) throw new Error(STILL_ASKING);
+      if (c.method === "model") {
+        const model = found("image-3d")[0];
+        if (!model) throw new Error(NO_MODEL);
+        await make({ kind: "image-3d", model: model.model, prompt: "", settings: { voxels: c.voxels, solid: c.solid ? 1 : 0, ...(c.resolution ? { resolution: c.resolution } : {}) }, name: `${base()} 3d` });
+        return;
+      }
+      const model = found("image-volume")[0];
+      if (!model) throw new Error(NO_DEPTH);
+      await make({ kind: "image-volume", model: model.model, prompt: "", settings: { depth_layers: c.layers, thickness: c.thickness }, name: `${base()} relief` });
+    },
+  };
+}
+
+/** A grey picture of distance (a depth map) from the open flat picture; it opens as a new image. */
+export function depthImageAction(make: (wish: Wish) => Promise<void>, overview: Overview, notAllowed: NotAllowed, image: Open): Action {
+  const models = (): MediaModel[] =>
+    overview() && overview() !== "off" ? overview().models.filter((m) => m.kinds.includes("image-depth") && (m.inputs?.image === undefined || m.inputs.image === 1)) : [];
+  const NONE = "This computer has no depth model that can make a depth image. Ask the creator to allow depth and 3D for this app in Bugalug, then try again.";
+  const check = () => {
+    if (notAllowed()) throw new Error(notAllowed());
+    const problem = volumeProblem(image());
+    if (problem) throw new Error(problem.replace("already has", "has").replace("to make 3D", "for a depth image"));
+  };
+  return {
+    name: "depth-image",
+    description:
+      "Make a depth image of the open flat picture, on this computer's depth model (the media-studio toolkit): a grey picture of distance, light near and dark far. It opens as a new image; the picture stays as it is. Only a flat 8-bit picture can have one.",
+    fields: {},
+    describe: () => {
+      try {
+        check();
+        if (overview() === null) throw new Error(STILL_ASKING);
+        const found = models();
+        if (!found.length) throw new Error(NONE);
+        return `Make a depth image of "${image()?.name}": a grey picture of distance, light near and dark far (on ${found[0].model}). It will open as a new image when it's done.`;
+      } catch (e) {
+        return e as Error;
+      }
+    },
+    run: async () => {
+      check();
+      if (overview() === null) throw new Error(STILL_ASKING);
       const model = models()[0];
-      if (!model) throw new Error("This computer has no depth model that can make a picture 3D.");
+      if (!model) throw new Error(NONE);
       const base = (image()?.name ?? "image").replace(/\.[^.]*$/, "");
-      await make({ kind: "image-volume", model: model.model, prompt: "", settings: { depth_layers: layers, thickness }, name: `${base} 3d` });
+      await make({ kind: "image-depth", model: model.model, prompt: "", name: `${base} depth` });
     },
   };
 }
