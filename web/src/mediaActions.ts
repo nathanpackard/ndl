@@ -120,7 +120,7 @@ export const VOXEL_CHOICES: Record<string, number> = { quick: 64, normal: 128, d
 /** "detailed", "detailed 256", "quick 64" or a number; nothing means normal. Throws in plain words for what it can't read. */
 export function voxelsFrom(value: unknown): number {
   const text = String(value ?? "").trim().toLowerCase();
-  if (!text) return VOXEL_CHOICES.normal;
+  if (!text) return VOXEL_CHOICES.detailed;      // (the default: 256, a finer model than 'normal 128'; it costs about ten seconds more)
   const word = Object.keys(VOXEL_CHOICES).find((w) => text.startsWith(w));
   if (word) return VOXEL_CHOICES[word];
   const n = Number(text);
@@ -128,12 +128,12 @@ export function voxelsFrom(value: unknown): number {
   return n;
 }
 
-/** "yes"/"solid" or "no"/"hollow" (the default: a shell); returns whether the inside is filled. */
+/** "yes"/"solid" (the default) or "no"/"hollow" (a shell); returns whether the inside is filled. */
 function solidFrom(value: unknown): boolean {
   const text = String(value ?? "").trim().toLowerCase();
-  if (!text || ["no", "false", "0", "hollow", "shell"].some((w) => text.startsWith(w))) return false;
-  if (["yes", "true", "1", "solid", "filled"].some((w) => text.startsWith(w))) return true;
-  throw new Error("solid is 'yes' (filled inside) or 'no' (a hollow shell, the default).");
+  if (!text || ["yes", "true", "1", "solid", "filled"].some((w) => text.startsWith(w))) return true;
+  if (["no", "false", "0", "hollow", "shell"].some((w) => text.startsWith(w))) return false;
+  throw new Error("solid is 'yes' (filled inside, the default) or 'no' (a hollow shell).");
 }
 
 /** The model's own resolution, only when asked for by number (512 is its default and the lowest memory). */
@@ -182,8 +182,8 @@ export function make3dAction(make: (wish: Wish) => Promise<void>, overview: Over
       ": the depth of each pixel is estimated and laid out as a volume, one side only, cheaper and quicker. If there is no real 3D model here, say so plainly and offer the relief. Only a flat 8-bit picture can be made 3D.",
     fields: {
       method: "'model' (the default: a real 3D model that guesses the hidden sides) or 'relief' (a depth map as a volume, one side only)",
-      voxels: "model only, the fineness: 'quick 64', 'normal 128' (the default) or 'detailed 256'",
-      solid: "model only: 'yes' (filled inside) or 'no' (a hollow shell, the default)",
+      voxels: "model only, the fineness: 'quick 64', 'normal 128' or 'detailed 256' (the default)",
+      solid: "model only: 'yes' (filled inside, the default) or 'no' (a hollow shell)",
       resolution: "model only, optional: the model's own resolution as a number, 512 (the default) to 1536 (slower, more memory)",
       layers: "relief only, how finely to cut the depth: 'quick 32', 'normal 64' (the default) or 'detailed 128'",
       fill: "relief only: 'solid' (the default: each point is filled from its depth to the far side) or 'surface' (one layer thin, a sheet)",

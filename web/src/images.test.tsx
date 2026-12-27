@@ -306,8 +306,9 @@ describe("making a flat picture 3D", () => {
     const act = make3dAction(async () => {}, withModel, () => "", () => flat);
     const card = String(act.describe?.({}));
     expect(card).toContain("a real 3D model: it guesses the hidden sides");
-    expect(card).toContain("128 voxels");
-    expect(card).toContain("a hollow shell");
+    expect(card).toContain("256 voxels");
+    expect(card).toContain("filled inside");
+    expect(String(act.describe?.({ voxels: "normal", solid: "no" }))).toMatch(/128 voxels.*a hollow shell/);
     expect(card).toContain("loads a large model and takes a few minutes");
     expect(card).toContain("trellis-2");
     expect(String(act.describe?.({ method: "model", voxels: "detailed 256", solid: "yes", resolution: "1024" }))).toMatch(/256 voxels.*filled inside.*resolution 1024/);
@@ -322,13 +323,13 @@ describe("making a flat picture 3D", () => {
     const act = make3dAction(async (w) => void calls.push(w), withModel, () => "", () => flat);
     await act.run({});
     await act.run({ voxels: "quick 64", solid: "yes" });
-    await act.run({ voxels: "detailed", resolution: 1024 });
+    await act.run({ voxels: "detailed", solid: "no", resolution: 1024 });
     expect(calls).toEqual([
-      { kind: "image-3d", model: "trellis-2", prompt: "", settings: { voxels: 128, solid: 0 }, name: "robot 3d" },
+      { kind: "image-3d", model: "trellis-2", prompt: "", settings: { voxels: 256, solid: 1 }, name: "robot 3d" },
       { kind: "image-3d", model: "trellis-2", prompt: "", settings: { voxels: 64, solid: 1 }, name: "robot 3d" },
       { kind: "image-3d", model: "trellis-2", prompt: "", settings: { voxels: 256, solid: 0, resolution: 1024 }, name: "robot 3d" },
     ]);
-    expect([voxelsFrom(""), voxelsFrom("Normal"), voxelsFrom("detailed 256"), voxelsFrom(96)]).toEqual([128, 128, 256, 96]);
+    expect([voxelsFrom(""), voxelsFrom("Normal"), voxelsFrom("detailed 256"), voxelsFrom(96)]).toEqual([256, 128, 256, 96]);
     expect(() => voxelsFrom("huge")).toThrow("quick 64");
     expect(() => voxelsFrom(1000)).toThrow("quick 64");
     expect(act.describe?.({ solid: "maybe" })).toBeInstanceOf(Error);

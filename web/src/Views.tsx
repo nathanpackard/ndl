@@ -5,7 +5,7 @@ import { dragged, type Lock, orthogonalAngles, rotation, startAngles } from "./t
 import { format, LUTS, lut as lutBytes, slicePixels, valueAt, type Volume } from "./volume";
 
 export type Kind = "slice" | "projection" | "plot" | "histogram";
-export type Mode = "transparent" | "maximum" | "average";
+export type Mode = "transparent" | "maximum" | "average" | "surface";
 export type Tool = "pointer" | "zoom" | "hand";
 
 export interface ViewState {
@@ -340,6 +340,8 @@ precision highp float;
 precision highp sampler3D;
 uniform sampler3D uVol;
 uniform sampler2D uLut;
+uniform sampler3D uCol;
+uniform vec3 uTexel;
 uniform vec2 uRes;
 uniform float uScale, uLo, uHi, uAlpha;
 uniform mat3 uInv;
@@ -362,9 +364,15 @@ void main() {
   float trans = 1.0;
   float best = 0.0;
   float sum = 0.0;
+  bool hit = false;
+  vec3 hq = vec3(0.0);
   for (int i = 0; i < 512; i++) {
     if (i >= uSteps) break;
     vec3 q = (ro + rd * (a + (float(i) + 0.5) * dt)) / (2.0 * uHalf) + 0.5;
+    if (uMode == 3) {
+      if (texture(uCol, q).a > 0.5) { hit = true; hq = q; break; }
+      continue;
+    }
     float n = clamp((texture(uVol, q).r - uLo) / max(uHi - uLo, 1e-20), 0.0, 1.0);
     if (uMode == 0) {
       float ai = 1.0 - exp(-n * uAlpha * 12.0 * dt);
@@ -376,6 +384,19 @@ void main() {
     } else {
       sum += n;
     }
+  }
+  if (uMode == 3) {
+    if (!hit) { o = vec4(0.0); return; }
+    vec3 e = uTexel * 1.5;
+    vec3 g = vec3(texture(uCol, hq + vec3(e.x, 0.0, 0.0)).a - texture(uCol, hq - vec3(e.x, 0.0, 0.0)).a,
+                  texture(uCol, hq + vec3(0.0, e.y, 0.0)).a - texture(uCol, hq - vec3(0.0, e.y, 0.0)).a,
+                  texture(uCol, hq + vec3(0.0, 0.0, e.z)).a - texture(uCol, hq - vec3(0.0, 0.0, e.z)).a) / (2.0 * e) / (2.0 * uHalf);
+    vec3 nrm = length(g) > 1e-6 ? -normalize(g) : -rd;
+    float d = max(dot(nrm, -rd), 0.0);
+    float light = 0.35 + 0.65 * d;
+    float spec = 0.12 * pow(d, 24.0);
+    o = vec4(clamp(texture(uCol, hq).rgb * light + spec, 0.0, 1.0), 1.0);
+    return;
   }
   if (uMode == 0) o = vec4(acc, 1.0 - trans);
   else if (uMode == 1) o = vec4(texture(uLut, vec2(best, 0.5)).rgb, 1.0);
@@ -390,7 +411,7 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const glCanvas = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
-  const gl = useRef<{ g: WebGL2RenderingContext; program: WebGLProgram; volume: WebGLTexture; lut: WebGLTexture; key: string; linear: boolean } | null>(null);
+  const gl = useRef<{ g: WebGL2RenderingContext; program: WebGLProgram; volume: WebGLTexture; lut: WebGLTexture; surface: WebGLTexture; key: string; linear: boolean } | null>(null);
   const [width, height] = useSize(box);
   const [problem, setProblem] = useState("");
   const axes: [number, number, number] = [view.h, view.v, view.d];
@@ -402,10 +423,13 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
   const R = rotation(view.angles);
 
   // the sub-volume: three axes, the rest at the crosshair, thinned to at most SIDE a side
-  const sample = () => {
+  const sample = (withColor = false) => {
     const step = axes.map((k) => Math.ceil(vol.extent[k] / SIDE));
     const size = axes.map((k, i) => Math.ceil(vol.extent[k] / step[i]));
     const out = new Float32Array(size[0] * size[1] * size[2]);
+    const rgba = withColor ? new Uint8Array(size[0] * size[1] * size[2] * 4) : null;      // (surface mode: true colour and 'is something here' in alpha)
+    const [lo, hi] = shared.window;
+    const unit = (x: number) => Math.min(255, Math.max(0, Math.round(((x - lo) / Math.max(hi - lo, 1e-20)) * 255)));
     const lumin = color && !axes.includes(0);
     let base = 0;
     for (let k = 0; k < vol.dim; k++) if (!axes.includes(k) && !(lumin && k === 0)) base += cursor[k] * vol.strides[k];
@@ -417,9 +441,16 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
         for (let x = 0; x < size[0]; x++, o++) {
           const at = row + x * step[0] * sa;
           out[o] = lumin ? (vol.data[at] + vol.data[at + 1] + vol.data[at + 2]) / 3 : vol.data[at];
+          if (rgba) {
+            const r = lumin ? unit(vol.data[at]) : unit(vol.data[at]);
+            const gr = lumin ? unit(vol.data[at + 1]) : r;
+            const bl = lumin ? unit(vol.data[at + 2]) : r;
+            const n = unit(out[o]);
+            rgba.set([r, gr, bl, n > 0 ? 255 : 0], o * 4);
+          }
         }
       }
-    return { out, size };
+    return { out, size, rgba };
   };
 
   useEffect(() => {
@@ -447,7 +478,7 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
         const loc = g.getAttribLocation(program, "p");
         g.enableVertexAttribArray(loc);
         g.vertexAttribPointer(loc, 2, g.FLOAT, false, 0, 0);
-        gl.current = { g, program, volume: g.createTexture()!, lut: g.createTexture()!, key: "", linear: !!g.getExtension("OES_texture_float_linear") };
+        gl.current = { g, program, volume: g.createTexture()!, lut: g.createTexture()!, surface: g.createTexture()!, key: "", linear: !!g.getExtension("OES_texture_float_linear") };
       } catch (e) {
         return setProblem(`The 3D view couldn't start: ${(e as Error).message}`);
       }
@@ -457,15 +488,23 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
     g.viewport(0, 0, width, height);
     g.useProgram(program);
 
-    const key = `${shared.buffer.byteLength}:${vol.data.length}:${vol.min}:${vol.max}:${axes}:${vol.extent}:${cursor.filter((_, k) => !axes.includes(k))}`;
+    const key = `${view.mode === "surface"}:${shared.window}:${shared.buffer.byteLength}:${vol.data.length}:${vol.min}:${vol.max}:${axes}:${vol.extent}:${cursor.filter((_, k) => !axes.includes(k))}`;
     if (gl.current.key !== key || gl.current.key === "") {
-      const { out, size } = sample();
+      const { out, size, rgba } = sample(view.mode === "surface");
       g.activeTexture(g.TEXTURE0);
       g.bindTexture(g.TEXTURE_3D, volume);
       g.pixelStorei(g.UNPACK_ALIGNMENT, 1);
       g.texImage3D(g.TEXTURE_3D, 0, g.R32F, size[0], size[1], size[2], 0, g.RED, g.FLOAT, out);
       const filter = linear ? g.LINEAR : g.NEAREST;
       for (const [name, value] of [[g.TEXTURE_MIN_FILTER, filter], [g.TEXTURE_MAG_FILTER, filter], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_R, g.CLAMP_TO_EDGE]]) g.texParameteri(g.TEXTURE_3D, name, value);
+      if (rgba) {
+        g.activeTexture(g.TEXTURE2);
+        g.bindTexture(g.TEXTURE_3D, gl.current.surface);
+        g.pixelStorei(g.UNPACK_ALIGNMENT, 1);
+        g.texImage3D(g.TEXTURE_3D, 0, g.RGBA8, size[0], size[1], size[2], 0, g.RGBA, g.UNSIGNED_BYTE, rgba);
+        for (const [name, value] of [[g.TEXTURE_MIN_FILTER, g.LINEAR], [g.TEXTURE_MAG_FILTER, g.LINEAR], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_R, g.CLAMP_TO_EDGE]]) g.texParameteri(g.TEXTURE_3D, name, value);
+        g.uniform3f(g.getUniformLocation(program, "uTexel"), 1 / size[0], 1 / size[1], 1 / size[2]);
+      }
       gl.current.key = key;
     }
     g.activeTexture(g.TEXTURE1);
@@ -478,6 +517,7 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
     const u = (n: string) => g.getUniformLocation(program, n);
     g.uniform1i(u("uVol"), 0);
     g.uniform1i(u("uLut"), 1);
+    g.uniform1i(u("uCol"), 2);
     g.uniform2f(u("uRes"), width, height);
     g.uniform1f(u("uScale"), scale);
     g.uniform1f(u("uLo"), shared.window[0]);
@@ -485,7 +525,7 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
     g.uniform1f(u("uAlpha"), view.alpha / 100);
     g.uniformMatrix3fv(u("uInv"), false, R); // R's rows are the columns of its transpose
     g.uniform3f(u("uHalf"), half[0], half[1], half[2]);
-    g.uniform1i(u("uMode"), ["transparent", "maximum", "average"].indexOf(view.mode));
+    g.uniform1i(u("uMode"), ["transparent", "maximum", "average", "surface"].indexOf(view.mode));
     g.uniform1i(u("uSteps"), 256);
     g.clearColor(0, 0, 0, 0);
     g.clear(g.COLOR_BUFFER_BIT);
@@ -601,7 +641,7 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
         {problem && <p className="error pad">{problem}</p>}
       </div>
       <details className="projection-controls">
-        <summary>3D settings: {view.mode === "transparent" ? `see-through, opacity ${view.alpha}%` : view.mode === "maximum" ? "brightest along each ray" : "average along each ray"}</summary>
+        <summary>3D settings: {view.mode === "transparent" ? `see-through, opacity ${view.alpha}%` : view.mode === "maximum" ? "brightest along each ray" : view.mode === "surface" ? "solid surface, lit" : "average along each ray"}</summary>
         <div className="grid">
           <label>
             draw as
@@ -609,6 +649,7 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
               <option value="transparent">see-through (window = opacity)</option>
               <option value="maximum">brightest along each ray</option>
               <option value="average">average along each ray</option>
+              <option value="surface">solid surface, lit, in colour</option>
             </select>
           </label>
           <label>
