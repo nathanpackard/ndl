@@ -223,3 +223,18 @@ class CodeChecks(unittest.TestCase):
         from server import assistant, codecheck
         for example in (assistant.EXAMPLE_TWO, assistant.EXAMPLE_NEW):
             self.assertEqual(codecheck.check(example, assistant.function_names(), True), [])
+
+
+class EmptyAndColour(unittest.TestCase):
+    def test_a_result_with_an_empty_axis_is_refused_in_plain_words(self):
+        import numpy as np
+        from server.runner import as_array
+        with self.assertRaises(ValueError) as e:
+            as_array(np.zeros((0, 8, 3)))
+        self.assertIn("result is empty", str(e.exception))
+        self.assertEqual(as_array(np.zeros((2, 2))).shape, (2, 2))
+
+    def test_the_assistant_is_told_colour_is_fine_for_3d_and_how_to_make_grey(self):
+        from server.assistant import PROMPT as SYSTEM
+        self.assertIn("never\nrefuse it or change method because it is colour", SYSTEM)
+        self.assertIn("result = a.mean(axis=-1)", SYSTEM)

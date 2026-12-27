@@ -21,6 +21,9 @@ ndl = None
 def as_array(value):
     """The code's `result` in a type the app keeps and the viewer can read."""
     a = np.asarray(value)
+    if a.ndim and 0 in a.shape:
+        raise ValueError(f"result is empty (shape {tuple(a.shape)}: an axis has no length), so there is no picture to show. "
+                         "Check the slicing and the axes the program used.")
     if a.dtype.kind == "c":
         raise ValueError("result is complex: show np.abs(result) or np.angle(result).")
     if a.dtype == bool:

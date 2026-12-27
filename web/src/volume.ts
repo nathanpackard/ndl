@@ -101,6 +101,7 @@ export function lut(name: string): Uint8Array {
 export function slicePixels(vol: Volume, h: number, v: number, cursor: number[], window: [number, number], table: string, colorAxis: number): ImageData {
   const w = vol.extent[h];
   const n = vol.extent[v];
+  if (!(w > 0 && n > 0)) return new ImageData(1, 1);      // (an axis with no length has no picture: never a thrown error that blanks the page)
   const out = new ImageData(w, n);
   const [lo, hi] = window;
   const scale = hi > lo ? 255 / (hi - lo) : 0;
