@@ -513,7 +513,7 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
     g.texImage2D(g.TEXTURE_2D, 0, g.RGB8, 256, 1, 0, g.RGB, g.UNSIGNED_BYTE, lutBytes(color ? "Grays" : view.lut));
     for (const [name, value] of [[g.TEXTURE_MIN_FILTER, g.LINEAR], [g.TEXTURE_MAG_FILTER, g.LINEAR], [g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE], [g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE]]) g.texParameteri(g.TEXTURE_2D, name, value);
 
-    const scale = Math.min(width, height) / 2 / 1.8;
+    const scale = Math.min(width, height) / 2 / 1.8 * (view.zoom || 1);      // (the projection's zoom is a multiple of 'fit': 1 fits the box)
     const u = (n: string) => g.getUniformLocation(program, n);
     g.uniform1i(u("uVol"), 0);
     g.uniform1i(u("uLut"), 1);
@@ -606,14 +606,18 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
     window.addEventListener("mouseup", end);
   };
 
-  const latest = useRef({ cursor, setCursor, view, vol });
-  latest.current = { cursor, setCursor, view, vol };
+  const latest = useRef({ cursor, setCursor, view, vol, patch });
+  latest.current = { cursor, setCursor, view, vol, patch };
   useEffect(() => {
     const el = box.current;
     if (!el) return;
     const wheel = (e: WheelEvent) => {
-      const { cursor, setCursor, view, vol } = latest.current;
+      const { cursor, setCursor, view, vol, patch } = latest.current;
       e.preventDefault();
+      if (e.ctrlKey || e.shiftKey) {      // Ctrl or Shift + wheel (and a trackpad pinch) zooms; the plain wheel moves the crosshair
+        patch({ zoom: Math.min(8, Math.max(0.25, (view.zoom || 1) * (e.deltaY > 0 ? 1 / 1.15 : 1.15))) });
+        return;
+      }
       const next = cursor.slice();
       next[view.d] = Math.max(0, Math.min(vol.extent[view.d] - 1, cursor[view.d] + (e.deltaY > 0 ? 1 : -1)));
       setCursor(next);
@@ -635,7 +639,7 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
           ⟲ Reset
         </button>
       </div>
-      <div className="projection-stage" ref={box} onMouseDown={drag} title="Drag to turn it; the wheel moves the crosshair along the depth axis">
+      <div className="projection-stage" ref={box} onMouseDown={drag} title="Drag to turn it; the wheel moves the crosshair along the depth axis; Ctrl or Shift + wheel (or a pinch) zooms">
         <canvas ref={glCanvas} />
         <canvas ref={overlay} />
         {problem && <p className="error pad">{problem}</p>}
@@ -651,6 +655,10 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
               <option value="average">average along each ray</option>
               <option value="surface">solid surface, lit, in colour</option>
             </select>
+          </label>
+          <label>
+            zoom
+            <input type="range" min={25} max={800} value={Math.round((view.zoom || 1) * 100)} onChange={(e) => patch({ zoom: Number(e.target.value) / 100 })} />
           </label>
           <label>
             {view.mode === "transparent" ? "opacity" : "gain"}
