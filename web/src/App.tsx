@@ -6,6 +6,7 @@ import type { components } from "./api/schema";
 import { SecondPicker, HelpDialog, OperationDialog, PropertiesDialog, RawDialog, ScriptDialog, SecondImageDialog, SeveralDialog, WindowDialog } from "./Dialogs";
 import { otherImages, shapeWords, spatialAxes, working, type ImageEntry } from "./images";
 import { cancel as cancelJob, finished, lookAt, readOverview, startMaking, takeResult } from "./making";
+import { MediaStudio } from "./toolkits/media-studio";
 import { depthImageAction, editPictureAction, make3dAction, makePictureAction } from "./mediaActions";
 import { MediaDialog, type MediaOverview, type Wish } from "./MediaDialog";
 import { MenuBar, type Item, type MenuSpec } from "./Menu";
@@ -513,6 +514,15 @@ export function App() {
           label: "Assistant",
           icon: "🤖",
           content: <AssistantPanel context={onScreen} actions={actions} suggestions={["What can you do?", "What am I looking at?", "Clean up the noise", "Write a script to find the edges"]} />,
+        },
+        {
+          // the media-studio toolkit's own panel: video, putting clips together, the jobs, and what's kept (to play or delete)
+          id: "media",
+          label: "Media",
+          icon: "🎬",
+          content: mediaWhy ? <p className="muted pad">{mediaWhy}</p>
+            : overview === "off" || overview?.models.length === 0 ? <p className="muted pad">There are no models for making media on this computer for this app.</p>
+            : <MediaStudio />,
         },
         {
           id: "files",
