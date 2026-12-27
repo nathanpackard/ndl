@@ -46,9 +46,10 @@ class Media(unittest.TestCase):
         self.addCleanup(patch.stop)
         return TestClient(make_app(media=host))
 
-    def test_the_app_declares_pictures_video_and_3d_but_no_voices(self):
+    def test_the_app_declares_pictures_video_depth_a_real_3d_model_but_no_voices(self):
         answers = json.loads((ROOT / "bugalug.json").read_text())["toolkits"]["media-studio"]["answers"]
-        self.assertEqual(answers["kinds"], ["pictures", "changes to a picture", "video", "putting clips together", "depth and 3D from a picture"])
+        self.assertEqual(answers["kinds"], ["pictures", "changes to a picture", "video", "putting clips together", "depth and 3D from a picture",
+                                           "a real 3D model from a picture"])
         self.assertIs(answers["voices"], False)
 
     def test_the_models_for_the_declared_kinds_are_offered(self):
