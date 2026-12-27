@@ -22,6 +22,8 @@ export interface ViewState {
   /** projection: the third axis, and how it's drawn */
   d: number;
   mode: Mode;
+  /** projection: draw the box and the crosshair (true when absent); the axis arrows in the corner stay */
+  guides?: boolean;
   /** surface mode: the value (a percent of the brightness window) above which a point counts as surface, 0 to 100 */
   level?: number;
   /** opacity (or brightness) of a projection, 0 to 100 */
@@ -552,8 +554,9 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
       ctx.lineTo(...project(q));
       ctx.stroke();
     };
+    const guides = view.guides !== false;
     ctx.globalAlpha = 0.7;
-    for (let axis = 0; axis < 3; axis++)
+    for (let axis = 0; guides && axis < 3; axis++)
       for (const sa of [-1, 1])
         for (const sb of [-1, 1]) {
           const p = [0, 0, 0];
@@ -567,7 +570,7 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
         }
     ctx.globalAlpha = 1;
     const at = axes.map((k, i) => ((cursor[k] + 0.5) / vol.extent[k] * 2 - 1) * half[i]);
-    for (let axis = 0; axis < 3; axis++) {
+    for (let axis = 0; guides && axis < 3; axis++) {
       const p = at.slice();
       const q = at.slice();
       p[axis] = -half[axis];
@@ -659,6 +662,10 @@ function ProjectionView({ shared, view, cursor, setCursor, patch }: Props) {
               <option value="average">average along each ray</option>
               <option value="surface">solid surface, lit, in colour</option>
             </select>
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={view.guides !== false} onChange={(e) => patch({ guides: e.target.checked })} />
+            show the box and crosshair
           </label>
           <label>
             zoom
