@@ -87,7 +87,8 @@
           "changes to a picture",
           "video",
           "putting clips together",
-          "depth and 3D from a picture"
+          "depth and 3D from a picture",
+          "a real 3D model from a picture"
         ],
         "voices": false,
         "user_can": [
