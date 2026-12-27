@@ -182,8 +182,8 @@ export function make3dAction(make: (wish: Wish) => Promise<void>, overview: Over
       ": the depth of each pixel is estimated and laid out as a volume, one side only, cheaper and quicker. If there is no real 3D model here, say so plainly and offer the relief. Only a flat 8-bit picture can be made 3D.",
     fields: {
       method: "'model' (the default: a real 3D model that guesses the hidden sides) or 'relief' (a depth map as a volume, one side only)",
-      voxels: "model only, the fineness: 'quick 64', 'normal 128' or 'detailed 256' (the default)",
-      solid: "model only: 'yes' (filled inside, the default) or 'no' (a hollow shell)",
+      voxels: "model only, the fineness. LEAVE THIS OUT unless the person asks for a coarser or finer model: left out it is 256 (detailed). Otherwise 'quick 64' or 'normal 128'",
+      solid: "model only. LEAVE THIS OUT unless the person asks for a hollow shell ('no'): left out it is filled inside (solid)",
       resolution: "model only, optional: the model's own resolution as a number, 512 (the default) to 1536 (slower, more memory)",
       layers: "relief only, how finely to cut the depth: 'quick 32', 'normal 64' (the default) or 'detailed 128'",
       fill: "relief only: 'solid' (the default: each point is filled from its depth to the far side) or 'surface' (one layer thin, a sheet)",
